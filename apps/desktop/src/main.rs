@@ -1,0 +1,583 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod chart;
+mod feed;
+mod panels;
+mod state;
+mod theme;
+use eframe::egui::{self, *};
+use engine::{
+    Bar, aggregate,
+    analysis::{self, Style},
+    flow::Flow,
+    layouts, pine,
+};
+use feed::{Event as Tick, Venue};
+use state::{Drawing, Store, Workspace};
+use std::{
+    collections::HashMap,
+    sync::mpsc::{Receiver, channel},
+    time::{Duration, Instant},
+};
+use theme::{Theme, price, when};
+
+#[tokio::main(worker_threads = 2)]
+async fn main() -> Result<(), String> {
+    let args = std::env::args().collect::<Vec<_>>();
+    match args.get(1).map(String::as_str) {
+        Some("--verify") => return pine::verify(),
+        Some("--quotes") => {
+            let bars = feed::history(&feed::client(), Venue::Binance, "BTCUSDT").await?;
+            println!(
+                "{} candles. Last UTC {} at {}",
+                bars.len(),
+                when(bars.last().unwrap().t, "%F %T"),
+                bars.last().unwrap().c
+            );
+            return Ok(());
+        }
+        Some("--backtest") if args.len() == 4 => {
+            let bars = engine::read_csv(std::fs::File::open(&args[2]).map_err(|e| e.to_string())?)?;
+            let script = std::fs::read_to_string(&args[3]).map_err(|e| e.to_string())?;
+            let out = pine::run(&script, &bars, "CSV", infer(&bars), true)?;
+            if out.curve.is_empty() {
+                return Err("Supply a strategy script".into());
+            }
+            println!(
+                "{} trades, {:?}",
+                out.trades.len(),
+                analysis::metrics(&out.curve, 525600. / infer(&bars) as f64)
+            );
+            return Ok(());
+        }
+        None => {}
+        _ => return Err("Use --verify, --quotes or --backtest data.csv strategy.pine".into()),
+    }
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title("BTCUSDT")
+            .with_inner_size([1420., 880.])
+            .with_min_inner_size([720., 480.]),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Wickstride",
+        options,
+        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
+    )
+    .map_err(|e| e.to_string())
+}
+fn infer(b: &[Bar]) -> i64 {
+    b.windows(2)
+        .map(|p| (p[1].t - p[0].t) / 60000)
+        .min()
+        .unwrap_or(1)
+        .clamp(1, 43200)
+}
+#[derive(PartialEq, Clone, Copy, Default, Debug)]
+enum Panel {
+    #[default]
+    Chart,
+    Pine,
+    Tester,
+    Flow,
+    Paper,
+    Journal,
+    Alerts,
+    Data,
+    Settings,
+}
+type ScriptJob = Receiver<Result<pine::Output, String>>;
+struct App {
+    w: Workspace,
+    db: Option<Store>,
+    feed: Option<feed::Feed>,
+    bars: Vec<Bar>,
+    base: i64,
+    flow: Flow,
+    quotes: HashMap<String, (f64, f64, Vec<f64>)>,
+    status: String,
+    notice: String,
+    view: [chart::View; 8],
+    active: usize,
+    cross: Option<i64>,
+    tool: usize,
+    redo: Vec<Drawing>,
+    text: String,
+    panel: Panel,
+    replay: Option<usize>,
+    speed: f32,
+    playing: bool,
+    last_step: Instant,
+    last_save: Instant,
+    result: Option<pine::Output>,
+    job: Option<ScriptJob>,
+    script_on: bool,
+    script_dirty: bool,
+    ran: Instant,
+    script_error: String,
+    symbol: String,
+    venue: Venue,
+    path: String,
+    filter: String,
+    level: f64,
+    quantity: f64,
+    query: String,
+    search: bool,
+}
+impl App {
+    fn new(ctx: &Context) -> Self {
+        let mut fonts = FontDefinitions::default();
+        fonts.font_data.insert(
+            "studies".into(),
+            FontData::from_static(include_bytes!("../../../assets/studies.otf")).into(),
+        );
+        for family in fonts.families.values_mut() {
+            family.push("studies".into());
+        }
+        ctx.set_fonts(fonts);
+        let db = Store::new();
+        let notice = db
+            .as_ref()
+            .err()
+            .map(|e| format!("Settings cannot be saved. {e}"))
+            .unwrap_or_default();
+        let db = db.ok();
+        let w = db
+            .as_ref()
+            .and_then(|d| d.get::<Workspace>("workspace"))
+            .filter(Workspace::validate)
+            .unwrap_or_default();
+        ctx.set_zoom_factor(w.scale);
+        let mut app = Self {
+            w,
+            db,
+            notice,
+            feed: None,
+            bars: vec![],
+            flow: Flow::default(),
+            base: 1,
+            quotes: HashMap::new(),
+            status: String::new(),
+            view: Default::default(),
+            active: 0,
+            cross: None,
+            tool: 0,
+            redo: vec![],
+            text: "Note".into(),
+            panel: Panel::Chart,
+            replay: None,
+            speed: 2.,
+            playing: false,
+            last_step: Instant::now(),
+            last_save: Instant::now(),
+            result: None,
+            job: None,
+            script_on: false,
+            script_dirty: false,
+            ran: Instant::now(),
+            script_error: String::new(),
+            symbol: String::new(),
+            venue: Venue::Demo,
+            path: String::new(),
+            filter: String::new(),
+            level: 0.,
+            quantity: 0.01,
+            query: String::new(),
+            search: false,
+        };
+        app.connect();
+        app
+    }
+    fn connect(&mut self) {
+        self.feed = None;
+        self.flow = Flow::default();
+        self.quotes.clear();
+        self.playing = false;
+        self.replay = None;
+        self.cross = None;
+        self.view = Default::default();
+        self.result = None;
+        self.job = None;
+        self.script_dirty = true;
+        self.redo.clear();
+        self.symbol = self.w.symbol.clone();
+        self.venue = self.w.venue;
+        self.base = self.venue.minutes();
+        self.bars = self
+            .db
+            .as_ref()
+            .and_then(|d| d.get(&format!("bars:{}", self.w.key())))
+            .unwrap_or_default();
+        match self.venue {
+            Venue::Demo => {
+                self.bars = engine::sample(&self.symbol, 3000);
+                for s in &self.w.watch {
+                    let b = engine::sample(s, 3000);
+                    self.quotes.insert(
+                        s.clone(),
+                        (
+                            b[2999].c,
+                            b[1559].o,
+                            b.iter()
+                                .rev()
+                                .take(300)
+                                .step_by(6)
+                                .map(|b| b.c)
+                                .collect::<Vec<_>>()
+                                .into_iter()
+                                .rev()
+                                .collect(),
+                        ),
+                    );
+                }
+                self.status = "Simulated prices".into();
+            }
+            Venue::File => {
+                self.status = "CSV • Historical".into();
+                self.base = infer(&self.bars);
+            }
+            _ => {
+                self.status = if self.bars.is_empty() {
+                    "Connecting…"
+                } else {
+                    "Cached • Connecting…"
+                }
+                .into();
+                self.feed = Some(feed::start(
+                    self.venue,
+                    self.symbol.clone(),
+                    self.w.watch.clone(),
+                ));
+            }
+        }
+        for m in &mut self.w.intervals {
+            *m = (*m).max(self.base)
+        }
+        self.level = self.bars.last().map_or(0., |b| b.c);
+    }
+    fn save_workspace(&mut self) {
+        if let Some(db) = &self.db {
+            if let Err(e) = db.put("workspace", &self.w) {
+                self.notice = e
+            }
+        }
+        self.last_save = Instant::now();
+    }
+    fn events(&mut self, ctx: &Context) {
+        let Some(feed) = &self.feed else { return };
+        let mut changed = false;
+        for event in feed.rx.try_iter().take(2048) {
+            match event {
+                Tick::History(mut b) => {
+                    self.bars.retain(|p| p.t < b[0].t);
+                    self.bars.append(&mut b);
+                    if self.bars.len() > 100000 {
+                        self.bars.drain(..self.bars.len() - 100000);
+                    }
+                    if self.level == 0. {
+                        self.level = self.bars.last().unwrap().c
+                    }
+                    self.flow = Flow::default();
+                    changed = true;
+                    if let Some(d) = &self.db {
+                        if let Err(e) = d.cache(&self.w.key(), &self.bars) {
+                            self.notice = e
+                        }
+                    }
+                }
+                Tick::Status(s) => self.status = s,
+                Tick::Quote(s, p, o) => {
+                    let v = self.quotes.entry(s).or_default();
+                    v.0 = p;
+                    v.1 = o;
+                    v.2.push(p);
+                    if v.2.len() > 60 {
+                        v.2.remove(0);
+                    }
+                }
+                Tick::Candle(b) => {
+                    let old = self.bars.last().copied().unwrap_or(b);
+                    if b.t < old.t {
+                        continue;
+                    }
+                    if b.t == old.t {
+                        self.bars.pop();
+                    }
+                    self.bars.push(b);
+                    changed = true;
+                    let key = self.w.key();
+                    for a in &mut self.w.alerts {
+                        if a.update(&key, old.c, b.c) {
+                            self.notice = format!("{} crossed {}", self.w.symbol, price(a.price));
+                            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                                egui::UserAttentionType::Informational,
+                            ));
+                        }
+                    }
+                }
+                Tick::Trade(p) => self.flow.trade(p),
+                Tick::Book(d) => self.flow.snapshot(d),
+            }
+        }
+        if changed {
+            self.script_dirty = true;
+        }
+        ctx.request_repaint_after(Duration::from_millis(125));
+    }
+    fn visible(&self) -> &[Bar] {
+        &self.bars[..self.replay.unwrap_or(self.bars.len()).min(self.bars.len())]
+    }
+    fn minutes(&self) -> i64 {
+        self.w.intervals[self.active]
+    }
+    fn invalidate(&mut self) {
+        self.job = None;
+        self.result = None;
+        self.script_dirty = true;
+        self.script_error.clear();
+    }
+    fn run(&mut self) {
+        if self.visible().is_empty() {
+            return;
+        }
+        self.script_on = true;
+        self.script_dirty = false;
+        self.script_error.clear();
+        self.ran = Instant::now();
+        let (tx, rx) = channel();
+        self.job = Some(rx);
+        let m = self.minutes();
+        let b = aggregate(self.visible(), m);
+        let source = self.w.source.clone();
+        let symbol = self.w.symbol.clone();
+        let closed = self.replay.is_some() || matches!(self.w.venue, Venue::Demo | Venue::File);
+        std::thread::spawn(move || {
+            let _ = tx.send(pine::run(&source, &b, &symbol, m, closed));
+        });
+    }
+    fn seek(&mut self, n: usize) {
+        if self.bars.is_empty() {
+            return;
+        }
+        self.feed = None;
+        self.replay = Some(n.clamp(1, self.bars.len()));
+        self.status = "Replay".into();
+        self.last_step = Instant::now();
+        self.invalidate();
+        self.cross = None;
+        for v in &mut self.view {
+            v.offset = 0.;
+        }
+    }
+    fn replay_toggle(&mut self) {
+        if self.replay.is_some() {
+            self.connect()
+        } else {
+            self.seek(self.bars.len() * 2 / 3)
+        }
+    }
+    fn switch(&mut self, s: String) {
+        self.w.symbol = s;
+        self.connect();
+        self.panel = Panel::Chart
+    }
+    fn undo(&mut self) {
+        if let Some(d) = self.w.drawings.pop() {
+            self.redo.push(d)
+        }
+    }
+    fn redo(&mut self) {
+        if let Some(d) = self.redo.pop() {
+            self.w.drawings.push(d)
+        }
+    }
+    fn keyboard(&mut self, ctx: &Context) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.search = false;
+            self.tool = 0;
+            self.panel = Panel::Chart;
+            self.playing = false
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::K)) {
+            self.search = true;
+            self.query.clear();
+        }
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
+            if ctx.input(|i| i.modifiers.shift) {
+                self.redo()
+            } else {
+                self.undo()
+            }
+        }
+        if ctx.input(|i| i.key_pressed(Key::R)) {
+            self.replay_toggle()
+        }
+        if let Some(n) = self.replay {
+            if ctx.input(|i| i.key_pressed(Key::Space)) {
+                self.playing = !self.playing
+            }
+            if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
+                self.seek(n + 1)
+            }
+            if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
+                self.seek(n.saturating_sub(1))
+            }
+        }
+        if ctx.input(|i| i.key_pressed(Key::Home)) {
+            self.view[self.active] = Default::default()
+        }
+    }
+    fn charts(&mut self, ui: &mut Ui, t: Theme) {
+        let area = ui.available_rect_before_wrap();
+        let tiles = layouts::tiles(self.w.layout);
+        let mut focus = None;
+        let mut hover = None;
+        for (i, [x, y, w, h]) in tiles.iter().copied().enumerate() {
+            let r = Rect::from_min_size(
+                area.min + vec2(area.width() * x, area.height() * y),
+                vec2(area.width() * w, area.height() * h),
+            )
+            .shrink(1.);
+            let m = self.w.intervals[i];
+            let b = aggregate(self.visible(), m);
+            let b = analysis::transform(&b, self.w.style);
+            let selected = i == self.active;
+            let key = self.w.key();
+            let chart = chart::Chart {
+                data: &b,
+                label: format!("{}   ·   {}", self.w.symbol, interval(m)),
+                id: &key,
+                style: self.w.style,
+                overlay: &self.w.overlay,
+                study: &self.w.study,
+                volume: self.w.volume,
+                profile: self.w.profile,
+                script: if selected && self.w.style != Style::Renko {
+                    self.result.as_ref()
+                } else {
+                    None
+                },
+                drawings: &self.w.drawings,
+                tool: self.tool,
+                text: &self.text,
+                active: selected,
+                single: tiles.len() == 1,
+                cross: self.cross,
+                alert: self
+                    .w
+                    .alerts
+                    .iter()
+                    .find(|a| a.symbol == key && !a.triggered)
+                    .map(|a| a.price),
+            };
+            let reply = chart.show(ui, r, i, &mut self.view[i], t);
+            if reply.clicked {
+                focus = Some(i)
+            }
+            if let Some(d) = reply.drawing {
+                self.w.drawings.push(d);
+                self.redo.clear();
+                self.tool = 0
+            }
+            if let Some(v) = reply.level {
+                self.level = v;
+                self.panel = Panel::Alerts
+            }
+            hover = hover.or(reply.cross);
+        }
+        if hover != self.cross {
+            self.cross = hover;
+            ui.ctx().request_repaint()
+        }
+        if let Some(i) = focus.filter(|i| *i != self.active) {
+            self.active = i;
+            self.invalidate()
+        }
+    }
+}
+fn interval(m: i64) -> String {
+    if m % 1440 == 0 {
+        format!("{}D", m / 1440)
+    } else if m % 60 == 0 {
+        format!("{}h", m / 60)
+    } else {
+        format!("{m}m")
+    }
+}
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        let dark = match self.w.mode {
+            1 => false,
+            2 => true,
+            _ => ctx.system_theme() != Some(egui::Theme::Light),
+        };
+        if ctx.style().visuals.dark_mode != dark {
+            ctx.set_visuals(if dark {
+                Visuals::dark()
+            } else {
+                Visuals::light()
+            })
+        }
+        let t = Theme::new(dark, self.w.contrast);
+        t.apply(ctx);
+        self.events(ctx);
+        self.keyboard(ctx);
+        if self.playing
+            && let Some(n) = self.replay
+        {
+            if self.last_step.elapsed().as_secs_f32() >= 1. / self.speed {
+                if n < self.bars.len() {
+                    self.seek(n + 1)
+                } else {
+                    self.playing = false
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
+        if let Some(job) = &self.job {
+            if let Ok(res) = job.try_recv() {
+                self.job = None;
+                match res {
+                    Ok(r) => self.result = Some(r),
+                    Err(e) => {
+                        self.result = None;
+                        self.script_error = e
+                    }
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
+        if self.script_on && self.job.is_none() && self.script_dirty {
+            if self.ran.elapsed().as_millis() > 250 {
+                self.run()
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100))
+            }
+        }
+        self.toolbar(ctx, t);
+        if self.w.sidebar && ctx.screen_rect().width() > 780. {
+            self.sidebar(ctx, t)
+        }
+        if self.panel != Panel::Chart {
+            self.bottom(ctx, t)
+        }
+        if ctx.screen_rect().width() > 610. {
+            self.rail(ctx, t)
+        }
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(t.grid))
+            .show(ctx, |ui| self.charts(ui, t));
+        self.palette(ctx);
+        if self.last_save.elapsed().as_secs() >= 5 {
+            self.save_workspace()
+        }
+        ctx.request_repaint_after(Duration::from_secs(5));
+    }
+    fn on_exit(&mut self) {
+        self.save_workspace()
+    }
+}

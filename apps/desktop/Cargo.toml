@@ -1,0 +1,19 @@
+[package]
+name = "wickstride"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+engine = { path = "../../crates/engine" }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts","wgpu","x11","wayland"] }
+wgpu = { version="24", features=["webgl"] }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+directories = "6"
+rusqlite = { version="0.33", features=["bundled"] }
+reqwest = { version="0.12", default-features=false, features=["json","rustls-tls-native-roots"] }
+tokio = { version="1", features=["rt-multi-thread","time","macros","sync"] }
+tokio-tungstenite = { version="0.26", features=["rustls-tls-native-roots"] }
+futures-util = "0.3"
