@@ -194,27 +194,8 @@ impl App {
                 });
                 ui.add_space(2.);
                 ui.horizontal_wrapped(|ui| {
-                    let views = if compact { &PANELS[..0] } else { &PANELS[..9] };
-                    if compact {
-                        let label = PANELS.iter().find(|p| p.0 == self.panel).unwrap().1;
-                        group(ui, format!("{label}  ▾"), |ui| {
-                            for (p, s) in PANELS {
-                                if choice(ui, s, self.panel == p) {
-                                    self.panel = p;
-                                }
-                            }
-                        });
-                        if ui
-                            .selectable_label(self.panel == Panel::Paper, "Paper trading")
-                            .clicked()
-                        {
-                            self.panel = if self.panel == Panel::Paper {
-                                Panel::Chart
-                            } else {
-                                Panel::Paper
-                            }
-                        }
-                    }
+                    let quick = [PANELS[0], PANELS[4], PANELS[5]];
+                    let views = if compact { &quick[..] } else { &PANELS[..9] };
                     for (i, (p, s)) in views.iter().enumerate() {
                         if i == 4 || i == 7 {
                             ui.separator();
@@ -755,7 +736,11 @@ impl App {
     pub fn bottom(&mut self, ctx: &Context, t: Theme) {
         TopBottomPanel::bottom("desk")
             .default_height(304.)
-            .height_range(120.0..=(ctx.screen_rect().height() * 0.62).max(125.))
+            .height_range(
+                120.0
+                    ..=(ctx.available_rect().height() - 138.)
+                        .clamp(125., (ctx.screen_rect().height() * 0.66).max(125.)),
+            )
             .resizable(true)
             .frame(
                 Frame::NONE
@@ -911,6 +896,8 @@ impl App {
                 ui.selectable_value(&mut self.w.mode, i as u8, *s);
             }
             ui.checkbox(&mut self.w.contrast, "Increase contrast");
+        });
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add(Slider::new(&mut self.w.scale, 0.8..=2.).text("Zoom"))
                 .changed()
@@ -922,7 +909,8 @@ impl App {
             "Drag to pan. Scroll to zoom. Double-click to reset. Right-click to create an alert.",
         );
         ui.label("Ctrl / Cmd ,   Settings      Ctrl / Cmd P   Paper trading");
-        ui.label("Ctrl / Cmd K   Search      Ctrl / Cmd Z   Undo      R   Replay      Space   Play or pause      ← / →   Step");
+        ui.label("Ctrl / Cmd K   Search      Ctrl / Cmd Z   Undo");
+        ui.label("R   Replay      Space   Play or pause      Left / Right   Step");
         ui.separator();
         ui.label("Workspace file   ·   Excludes account history, API keys and market data");
         ui.horizontal_wrapped(|ui| {
