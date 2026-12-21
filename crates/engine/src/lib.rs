@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod compare;
 pub mod flow;
 pub mod layouts;
 pub mod paper;

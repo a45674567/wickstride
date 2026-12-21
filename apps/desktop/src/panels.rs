@@ -1,8 +1,9 @@
 use super::*;
 use crate::theme::{Theme, spark};
 use engine::Alert;
-const PANELS: [(Panel, &str); 11] = [
+const PANELS: [(Panel, &str); 12] = [
     (Panel::Chart, "Chart"),
+    (Panel::Compare, "Compare"),
     (Panel::Flow, "Order flow"),
     (Panel::Pine, "Pine editor"),
     (Panel::Tester, "Strategy tester"),
@@ -96,77 +97,81 @@ impl App {
                     if self.minutes() != interval0 {
                         self.invalidate();
                     }
-                    group(ui, format!("{:?}", self.w.style), |ui| {
-                        for s in analysis::STYLES {
-                            if choice(ui, &format!("{s:?}"), self.w.style == s) {
-                                self.w.style = s
-                            }
-                        }
-                    });
-                    group(ui, "Indicators", |ui| {
-                        ui.label(RichText::new("Price overlay").color(t.muted));
-                        for name in ["None", "EMA", "MA", "BOLL"] {
-                            ui.selectable_value(&mut self.w.overlay, name.into(), name);
-                        }
-                        ui.separator();
-                        ui.checkbox(&mut self.w.volume, "Volume");
-                        ui.checkbox(&mut self.w.profile, "Volume profile");
-                        ui.separator();
-                        ui.label(RichText::new("Lower panel").color(t.muted));
-                        for name in ["None", "RSI", "MACD", "KDJ", "VOL", "AMO"] {
-                            ui.selectable_value(&mut self.w.study, name.into(), name);
-                        }
-                        if ui.button("Browse Pine studies").clicked() {
-                            self.panel = Panel::Pine;
-                            ui.close_menu()
-                        }
-                    });
-                    group(ui, "Layout", |ui| {
-                        ui.label("Choose a layout");
-                        ScrollArea::vertical().max_height(410.).show(ui, |ui| {
-                            for n in 1..=8 {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{n} chart{}",
-                                        if n == 1 { "" } else { "s" }
-                                    ))
-                                    .color(t.muted),
-                                );
-                                ui.set_max_width(275.);
-                                ui.horizontal_wrapped(|ui| {
-                                    for i in 0..42 {
-                                        let parts = layouts::tiles(i);
-                                        if parts.len() != n {
-                                            continue;
-                                        }
-                                        let (r, resp) =
-                                            ui.allocate_exact_size(vec2(45., 30.), Sense::click());
-                                        for [x, y, w, h] in parts {
-                                            ui.painter().rect_filled(
-                                                Rect::from_min_size(
-                                                    r.min + vec2(x * r.width(), y * r.height()),
-                                                    vec2(w * r.width(), h * r.height()),
-                                                )
-                                                .shrink(1.),
-                                                2,
-                                                if self.w.layout == i || resp.hovered() {
-                                                    t.accent
-                                                } else {
-                                                    t.muted
-                                                },
-                                            );
-                                        }
-                                        if resp.on_hover_text(layouts::PRESETS[i].0).clicked() {
-                                            self.w.layout = i;
-                                            self.active = 0;
-                                            self.invalidate();
-                                            ui.close_menu();
-                                        }
-                                    }
-                                });
+                    if self.panel != Panel::Compare {
+                        group(ui, format!("{:?}", self.w.style), |ui| {
+                            for s in analysis::STYLES {
+                                if choice(ui, &format!("{s:?}"), self.w.style == s) {
+                                    self.w.style = s
+                                }
                             }
                         });
-                    });
+                        group(ui, "Indicators", |ui| {
+                            ui.label(RichText::new("Price overlay").color(t.muted));
+                            for name in ["None", "EMA", "MA", "BOLL"] {
+                                ui.selectable_value(&mut self.w.overlay, name.into(), name);
+                            }
+                            ui.separator();
+                            ui.checkbox(&mut self.w.volume, "Volume");
+                            ui.checkbox(&mut self.w.profile, "Volume profile");
+                            ui.separator();
+                            ui.label(RichText::new("Lower panel").color(t.muted));
+                            for name in ["None", "RSI", "MACD", "KDJ", "VOL", "AMO"] {
+                                ui.selectable_value(&mut self.w.study, name.into(), name);
+                            }
+                            if ui.button("Browse Pine studies").clicked() {
+                                self.panel = Panel::Pine;
+                                ui.close_menu()
+                            }
+                        });
+                        group(ui, "Layout", |ui| {
+                            ui.label("Choose a layout");
+                            ScrollArea::vertical().max_height(410.).show(ui, |ui| {
+                                for n in 1..=8 {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{n} chart{}",
+                                            if n == 1 { "" } else { "s" }
+                                        ))
+                                        .color(t.muted),
+                                    );
+                                    ui.set_max_width(275.);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for i in 0..42 {
+                                            let parts = layouts::tiles(i);
+                                            if parts.len() != n {
+                                                continue;
+                                            }
+                                            let (r, resp) = ui.allocate_exact_size(
+                                                vec2(45., 30.),
+                                                Sense::click(),
+                                            );
+                                            for [x, y, w, h] in parts {
+                                                ui.painter().rect_filled(
+                                                    Rect::from_min_size(
+                                                        r.min + vec2(x * r.width(), y * r.height()),
+                                                        vec2(w * r.width(), h * r.height()),
+                                                    )
+                                                    .shrink(1.),
+                                                    2,
+                                                    if self.w.layout == i || resp.hovered() {
+                                                        t.accent
+                                                    } else {
+                                                        t.muted
+                                                    },
+                                                );
+                                            }
+                                            if resp.on_hover_text(layouts::PRESETS[i].0).clicked() {
+                                                self.w.layout = i;
+                                                self.active = 0;
+                                                self.invalidate();
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                        });
+                    }
                     ui.separator();
                     if ui
                         .selectable_label(self.replay.is_some(), "Replay")
@@ -194,10 +199,10 @@ impl App {
                 });
                 ui.add_space(2.);
                 ui.horizontal_wrapped(|ui| {
-                    let quick = [PANELS[0], PANELS[4], PANELS[5]];
-                    let views = if compact { &quick[..] } else { &PANELS[..9] };
+                    let quick = [PANELS[0], PANELS[1], PANELS[5], PANELS[6]];
+                    let views = if compact { &quick[..] } else { &PANELS[..10] };
                     for (i, (p, s)) in views.iter().enumerate() {
-                        if i == 4 || i == 7 {
+                        if i == 5 || i == 8 {
                             ui.separator();
                         }
                         let selected = self.panel == *p;
@@ -256,7 +261,7 @@ impl App {
                             self.seek(n)
                         }
                         if ui.button("Exit replay").clicked() {
-                            self.connect()
+                            self.replay_toggle()
                         }
                     });
                 }
@@ -418,6 +423,14 @@ impl App {
                             self.switch(s.clone())
                         }
                         resp.context_menu(|ui| {
+                            if self.w.venue != Venue::File
+                                && !active
+                                && ui.button("Compare with chart").clicked()
+                            {
+                                self.panel = Panel::Compare;
+                                self.comparison.add(self.w.venue, &self.w.symbol, s.clone());
+                                ui.close_menu();
+                            }
                             if ui.button("Remove from watchlist").clicked() {
                                 remove = Some(s.clone());
                                 ui.close_menu();

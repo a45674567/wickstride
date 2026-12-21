@@ -2,6 +2,7 @@
 mod chart;
 mod cli;
 mod cme;
+mod compare;
 mod feed;
 mod journal;
 mod lab;
@@ -61,6 +62,7 @@ fn infer(b: &[Bar]) -> i64 {
 enum Panel {
     #[default]
     Chart,
+    Compare,
     Pine,
     Tester,
     Flow,
@@ -83,6 +85,7 @@ struct App {
     download: Option<DownloadJob>,
     review: Option<journal::Review>,
     scanner: lab::Scanner,
+    comparison: compare::Desk,
     lab: Option<Result<engine::research::Lab, String>>,
     w: Workspace,
     db: Option<Store>,
@@ -174,6 +177,7 @@ impl App {
             download: None,
             review: None,
             scanner: Default::default(),
+            comparison: Default::default(),
             lab: None,
             w,
             db,
@@ -217,6 +221,7 @@ impl App {
         app
     }
     fn connect(&mut self) {
+        self.comparison = Default::default();
         self.order = Default::default();
         self.scanner = Default::default();
         self.lab = None;
@@ -443,7 +448,9 @@ impl App {
     }
     fn replay_toggle(&mut self) {
         if self.replay.is_some() {
-            self.connect()
+            let desk = std::mem::take(&mut self.comparison);
+            self.connect();
+            self.comparison = desk;
         } else {
             let start = self
                 .w
@@ -707,15 +714,21 @@ impl eframe::App for App {
         if self.w.sidebar && ctx.screen_rect().width() > 780. {
             self.sidebar(ctx, t)
         }
-        if self.panel != Panel::Chart {
-            self.bottom(ctx, t)
+        if self.panel == Panel::Compare {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(t.bg).inner_margin(16))
+                .show(ctx, |ui| self.compare_panel(ui, t));
+        } else {
+            if self.panel != Panel::Chart {
+                self.bottom(ctx, t)
+            }
+            if ctx.screen_rect().width() > 610. {
+                self.rail(ctx, t)
+            }
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(t.grid))
+                .show(ctx, |ui| self.charts(ui, t));
         }
-        if ctx.screen_rect().width() > 610. {
-            self.rail(ctx, t)
-        }
-        CentralPanel::default()
-            .frame(Frame::NONE.fill(t.grid))
-            .show(ctx, |ui| self.charts(ui, t));
         self.palette(ctx);
         self.review_window(ctx, t);
         if self.last_save.elapsed().as_secs() >= 5 {

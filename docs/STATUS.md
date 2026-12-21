@@ -9,6 +9,7 @@ This is a pre-release of the Rust desktop application. The first stable release 
 - Proxy-aware Binance WebSocket upgrade, automatic ping replies, bounded subscriptions and a standalone socket connectivity check.
 - Session depth by rank, order book, tape, minute footprint table and cumulative trade delta on the Binance spot stream. Complete snapshots replace stale depth. Candle-only feeds do not supply these features.
 - Eight Rust studies and a local Pine editor with 27 indicator and three strategy examples. The native Rust interpreter runs all 30 examples and a v5 smoke test. Regression fixtures check output against Alpha 2. See [Pine support](PINE.md).
+- Compare up to four symbols on shared UTC bars, including replay, drawdown, differences in return, correlation and offline CSV reports.
 - Paper accounts, manual journal, strategy results, replay and local price-crossing alerts.
 - Replay limit orders, stops and paired exits, a position exposure cap, fill-ledger checks, execution markers and JSON backtest output.
 - GNOME-inspired Linux colors, adaptive navigation and keyboard shortcuts. The renderer is egui and wgpu across platforms.
@@ -16,7 +17,7 @@ This is a pre-release of the Rust desktop application. The first stable release 
 ## Limitations and next milestones
 
 - The Rust interpreter supports a subset of Pine. Multi-symbol script feeds, full plotting styles, independent TradingView parity checks and untrusted-code hardening remain open. Some plot decorations and script-specific colors are omitted. Re-running a script recomputes the visible history.
-- Layouts share one source and symbol. Free docking, symbol comparisons, independent monitor windows, watchlist groups, full screening and configurable shortcuts remain open. The volume profile assigns a candle's volume to its close. Renko uses a fixed 0.1% of the first price per brick. Drawing controls are basic. Risk boxes show a fixed 2-to-1 ratio.
+- Layouts share one source and symbol. Compare is a separate view with manually refreshed peer snapshots. Cross-provider comparisons, free docking, independent monitor windows, watchlist groups, full screening and configurable shortcuts remain open. The volume profile assigns a candle's volume to its close. Renko uses a fixed 0.1% of the first price per brick. Drawing controls are basic. Risk boxes show a fixed 2-to-1 ratio.
 - Local alerts require the active Binance spot connection. Native background notifications, custom sounds and scripted alerts remain open. Snapshot providers refresh periodically. Depth history is in memory apart from saved fill snapshots. Historical order book reconstruction is not available.
 - Data imports support CSV. Exchange calendars, contract rolls, live CME integration, Parquet datasets, secure credential-manager setup, test coverage for authenticated providers, and Bybit derivatives remain open. Daily FX references have no exchange volume.
 - Backtest statistics use a 24/7 annualization convention. Journal review navigates to a loaded bar. Captured fill snapshots open in a separate window. Full session restoration, screenshots, arbitrary parameter optimization and portfolio-wide risk dashboards remain open.

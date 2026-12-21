@@ -8,6 +8,7 @@ use std::{
 
 const HELP: &str = "Usage: wickstride [OPTION]
        wickstride --backtest [--json] [-o FILE] [--] DATA.csv STRATEGY.pine
+       wickstride --compare [--json] [-o FILE] [--] BASE.csv PEER.csv [PEER.csv ...]
 
 Launch the desktop with no arguments.
 
@@ -15,13 +16,14 @@ Launch the desktop with no arguments.
   -V, --version          display version and license information
       --verify           check all bundled scripts and Pine v5 offline
       --backtest         run a trusted Pine strategy on OHLCV data
-      --json             include metrics, trades and equity as JSON
-  -o, --output=FILE      write the backtest to a new file (default stdout)
+      --compare          compare 2 to 4 CSVs on matching timestamps
+      --json             include full series or backtest results as JSON
+  -o, --output=FILE      write results to a new file (default stdout)
       --quotes           request recent BTCUSDT bars
       --snapshot-check   check public trades, depth and candles
       --stream-check     check Binance WebSocket connectivity
 
-Use - for standard input in place of one backtest file or for standard output.
+Use - for standard input in place of one input file or for standard output.
 Report problems at https://github.com/a45674567/wickstride/issues";
 
 #[derive(Default, Debug)]
@@ -65,6 +67,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
                 | "--version"
                 | "--verify"
                 | "--backtest"
+                | "--compare"
                 | "--quotes"
                 | "--snapshot-check"
                 | "--stream-check"
@@ -83,12 +86,18 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
                 "supply DATA.csv and STRATEGY.pine with at most one input from stdin".into(),
             );
         }
+    } else if opts.command == "--compare" {
+        if !(2..=4).contains(&opts.files.len())
+            || opts.files.iter().filter(|f| f.as_os_str() == "-").count() > 1
+        {
+            return Err("supply 2 to 4 CSVs with at most one input from stdin".into());
+        }
     } else if opts.command.is_empty()
         || opts.json
         || opts.output.is_some()
         || !opts.files.is_empty()
     {
-        return Err("file operands, --json and --output require --backtest".into());
+        return Err("file operands, --json and --output require --backtest or --compare".into());
     }
     Ok(opts)
 }
@@ -124,7 +133,47 @@ fn backtest(args: Args) -> Result<(), String> {
         }
         format!("{} trades, {metrics:?}", out.trades.len())
     };
-    let mut dest: Box<dyn Write> = match args.output {
+    write_report(args.output, report)
+}
+fn compare_files(args: Args) -> Result<(), String> {
+    let data = args
+        .files
+        .iter()
+        .map(|file| engine::read_csv(input(file)?))
+        .collect::<Result<Vec<_>, String>>()?;
+    let minutes = infer(&data[0]);
+    if data.iter().skip(1).any(|b| infer(b) != minutes) {
+        return Err("use CSVs with the same source bar duration".into());
+    }
+    let inputs = data.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let output = engine::compare::compare(&inputs, None, usize::MAX)?;
+    let report = if args.json {
+        let names = args
+            .files
+            .iter()
+            .map(|p| p.to_string_lossy())
+            .collect::<Vec<_>>();
+        serde_json::json!({"files":names,"timestamps":output.timestamps,"series":output.series})
+            .to_string()
+    } else {
+        let mut lines = vec![format!("{} shared bars", output.timestamps.len())];
+        for (name, series) in args.files.iter().zip(output.series) {
+            let corr = series
+                .correlation
+                .map_or_else(|| "—".to_owned(), |r| format!("{r:.3}"));
+            lines.push(format!(
+                "{}   Return {:+.2}%   Max drawdown {:.2}%   Correlation {corr}",
+                name.display(),
+                series.returns_pct.last().unwrap(),
+                series.max_drawdown_pct
+            ));
+        }
+        lines.join("\n")
+    };
+    write_report(args.output, report)
+}
+fn write_report(output: Option<PathBuf>, report: String) -> Result<(), String> {
+    let mut dest: Box<dyn Write> = match output {
         Some(p) if p.as_os_str() != "-" => {
             Box::new(std::fs::File::create_new(&p).map_err(|e| format!("{}: {e}", p.display()))?)
         }
@@ -144,6 +193,7 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
             env!("CARGO_PKG_VERSION")
         ),
         "--backtest" => return backtest(opts),
+        "--compare" => return compare_files(opts),
         "--verify" => return pine::verify(),
         "--snapshot-check" => {
             let (tx, rx) = std::sync::mpsc::sync_channel(512);
@@ -217,6 +267,7 @@ mod tests {
     }
     #[test]
     fn pipes_and_paths() {
+        assert!(options("--compare --json -o - -- - -second.csv third.csv fourth.csv").is_ok());
         for arg in [
             "--output=result",
             "-o result",
@@ -234,6 +285,10 @@ mod tests {
         for args in [
             "--verify unexpected",
             "--backtest - -",
+            "--compare x",
+            "--compare x y z a b",
+            "--compare x - -",
+            "--compare --backtest x y",
             "--backtest x y -o",
             "-o x --output=y --backtest a b",
             "--json",

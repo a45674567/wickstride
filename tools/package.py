@@ -47,7 +47,7 @@ if __name__ == "__main__":
         with (contents / "Info.plist").open("wb") as f:
             plistlib.dump(dict(CFBundleName="Wickstride", CFBundleExecutable="wickstride",
                                CFBundleIdentifier="org.wickstride.desktop",
-                               CFBundlePackageType="APPL", CFBundleVersion="3",
+                               CFBundlePackageType="APPL", CFBundleVersion="4",
                                CFBundleShortVersionString="0.1.0", NSHighResolutionCapable=True), f)
         run("codesign", "--force", "--deep", "--sign", "-", contents.parent)
     for file in dest.rglob("*"):
