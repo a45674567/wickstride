@@ -164,7 +164,7 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
             return Ok(());
         }
         "--stream-check" => {
-            let f = feed::start(Venue::Binance, "BTCUSDT".into(), vec![]);
+            let f = feed::stream_check();
             let start = Instant::now();
             let (mut candle, mut book, mut trade) = (false, false, false);
             while start.elapsed().as_secs() < 25 {
@@ -172,8 +172,11 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
                     Ok(Tick::Candle(_)) => candle = true,
                     Ok(Tick::Book(_)) => book = true,
                     Ok(Tick::Trade(_)) => trade = true,
-                    Ok(Tick::Status(s)) if s.contains("Getting snapshot") => return Err(s),
-                    Ok(Tick::Status(s)) => println!("{s}"),
+                    Ok(Tick::Status(s)) if s == "Streaming" => println!("{s}"),
+                    Ok(Tick::Status(s)) => return Err(s),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err("Socket disconnected".into());
+                    }
                     _ => {}
                 }
                 if candle && book && trade {

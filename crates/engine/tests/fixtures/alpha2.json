@@ -1,0 +1,1468 @@
+{
+  "aroon": {
+    "overlay": false,
+    "levels": [],
+    "plots": [
+      {
+        "color": 4220256511,
+        "offset": 0,
+        "count": 1986,
+        "first": 14,
+        "total": 107102592.85714285,
+        "last": 0.0
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1986,
+        "first": 14,
+        "total": 94796442.85714285,
+        "last": 85.71428571428571
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "atr": {
+    "overlay": false,
+    "levels": [],
+    "plots": [
+      {
+        "color": 3072072959,
+        "offset": 0,
+        "count": 1987,
+        "first": 13,
+        "total": 250762534.72127077,
+        "last": 134.12505411878405
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "bias": {
+    "overlay": false,
+    "levels": [
+      0.0
+    ],
+    "plots": [
+      {
+        "color": 4038659071,
+        "offset": 0,
+        "count": 1995,
+        "first": 5,
+        "total": 9091.58668690637,
+        "last": -0.07266701794641521
+      },
+      {
+        "color": 3762355199,
+        "offset": 0,
+        "count": 1989,
+        "first": 11,
+        "total": 21185.40594883874,
+        "last": -0.24078798445845323
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1977,
+        "first": 23,
+        "total": 48376.774115615175,
+        "last": -0.4053408770078847
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "cci": {
+    "overlay": false,
+    "levels": [
+      100.0,
+      0.0,
+      -100.0
+    ],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 20974409.28938234,
+        "last": -135.86819715442866
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "chan": {
+    "overlay": true,
+    "levels": [],
+    "plots": [],
+    "labels": 12,
+    "segments": 96,
+    "boxes": 13,
+    "alerts": [
+      25,
+      69,
+      81,
+      115,
+      145,
+      269,
+      297,
+      324,
+      410,
+      469,
+      502,
+      531,
+      546,
+      646,
+      682,
+      695,
+      737,
+      765,
+      792,
+      806,
+      826,
+      891,
+      1018,
+      1093,
+      1196,
+      1255,
+      1353,
+      1387,
+      1460,
+      1533,
+      1591,
+      1631,
+      1644,
+      1730,
+      1788,
+      1807,
+      1897,
+      16,
+      56,
+      76,
+      89,
+      127,
+      239,
+      287,
+      317,
+      403,
+      415,
+      491,
+      522,
+      540,
+      556,
+      656,
+      688,
+      731,
+      785,
+      801,
+      817,
+      875,
+      937,
+      1084,
+      1119,
+      1247,
+      1268,
+      1374,
+      1452,
+      1466,
+      1580,
+      1623,
+      1640,
+      1662,
+      1779,
+      1795,
+      1828,
+      1978,
+      469,
+      682,
+      792,
+      1255,
+      1591,
+      287,
+      522,
+      731,
+      937,
+      1466,
+      81,
+      317,
+      410,
+      491,
+      531,
+      556,
+      731,
+      801,
+      1247,
+      1353,
+      1460,
+      1580,
+      1662,
+      287,
+      415,
+      540,
+      785,
+      1119,
+      1466,
+      1640,
+      324,
+      502,
+      682,
+      1255,
+      1387
+    ],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "cmf": {
+    "overlay": false,
+    "levels": [
+      0.0
+    ],
+    "plots": [
+      {
+        "color": 1134577663,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 8241.138933975666,
+        "last": -0.18559501672557244
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "dmi": {
+    "overlay": false,
+    "levels": [],
+    "plots": [
+      {
+        "color": 4110440447,
+        "offset": 0,
+        "count": 1973,
+        "first": 27,
+        "total": 89056056.16815305,
+        "last": 39.44734293399355
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1986,
+        "first": 14,
+        "total": 40717972.493704334,
+        "last": 7.055677583578841
+      },
+      {
+        "color": 4285333759,
+        "offset": 0,
+        "count": 1986,
+        "first": 14,
+        "total": 36648044.9912689,
+        "last": 31.25171238614358
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "donchian": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 4285333759,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 199406730709.15384,
+        "last": 101410.47283944061
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 200081248783.0135,
+        "last": 101824.93885148913
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 198732212635.2942,
+        "last": 100996.00682739209
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "hma": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1990,
+        "first": 10,
+        "total": 199460972983.0787,
+        "last": 101016.55771522767
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "ichimoku": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1992,
+        "first": 8,
+        "total": 199447133260.559,
+        "last": 101292.62669783478
+      },
+      {
+        "color": 3072072959,
+        "offset": 0,
+        "count": 1975,
+        "first": 25,
+        "total": 199379635806.48096,
+        "last": 101423.32700518698
+      },
+      {
+        "color": 1134577663,
+        "offset": -25,
+        "count": 2000,
+        "first": 0,
+        "total": 199465988109.6553,
+        "last": 101064.73005846029
+      },
+      {
+        "color": 2782308351,
+        "offset": 25,
+        "count": 1975,
+        "first": 25,
+        "total": 199399369079.13184,
+        "last": 101357.97685151087
+      },
+      {
+        "color": 4019886847,
+        "offset": 25,
+        "count": 1949,
+        "first": 51,
+        "total": 199222936450.52805,
+        "last": 101384.67035156893
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "kc": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 199909483206.83585,
+        "last": 101634.9112664495
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 199407861257.27136,
+        "last": 101365.36137977558
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 198906239307.70685,
+        "last": 101095.81149310166
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "linreg": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353830,
+        "offset": 0,
+        "count": 1901,
+        "first": 99,
+        "total": 198963561993.22766,
+        "last": 102070.33083130766
+      },
+      {
+        "color": 4063642995,
+        "offset": 0,
+        "count": 1901,
+        "first": 99,
+        "total": 200115519753.30435,
+        "last": 102812.82017539193
+      },
+      {
+        "color": 144277875,
+        "offset": 0,
+        "count": 1901,
+        "first": 99,
+        "total": 197811604233.151,
+        "last": 101327.84148722338
+      }
+    ],
+    "labels": 1,
+    "segments": 3,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "mfi": {
+    "overlay": false,
+    "levels": [
+      80.0,
+      50.0,
+      20.0
+    ],
+    "plots": [
+      {
+        "color": 2119680767,
+        "offset": 0,
+        "count": 1975,
+        "first": 13,
+        "total": 103445619.70386885,
+        "last": 28.576494908085436
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "obv": {
+    "overlay": false,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 2000,
+        "first": 0,
+        "total": 1222389550.1571732,
+        "last": 876.4448007797059
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "patterns": {
+    "overlay": true,
+    "levels": [],
+    "plots": [],
+    "labels": 250,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "pivots": {
+    "overlay": true,
+    "levels": [],
+    "plots": [],
+    "labels": 69,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "roc": {
+    "overlay": false,
+    "levels": [
+      0.0
+    ],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1991,
+        "first": 9,
+        "total": 35938.41141066034,
+        "last": -0.4736025416105683
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "rsi_div": {
+    "overlay": false,
+    "levels": [
+      70.0,
+      50.0,
+      30.0
+    ],
+    "plots": [
+      {
+        "color": 2119680767,
+        "offset": 0,
+        "count": 1986,
+        "first": 14,
+        "total": 103363051.57834242,
+        "last": 31.458479986074067
+      }
+    ],
+    "labels": 44,
+    "segments": 44,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "sar": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1999,
+        "first": 1,
+        "total": 199442341687.4261,
+        "last": 101334.7952146405
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "smc": {
+    "overlay": true,
+    "levels": [],
+    "plots": [],
+    "labels": 77,
+    "segments": 277,
+    "boxes": 200,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "stochrsi": {
+    "overlay": false,
+    "levels": [
+      80.0,
+      50.0,
+      20.0
+    ],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1983,
+        "first": 17,
+        "total": 101368599.38990244,
+        "last": 7.507786837710197
+      },
+      {
+        "color": 4285333759,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 101453845.25492285,
+        "last": 8.297649687566262
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "strat_ma_cross": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 4038659071,
+        "offset": 0,
+        "count": 1992,
+        "first": 8,
+        "total": 199447084141.70398,
+        "last": 101214.54477789745
+      },
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1980,
+        "first": 20,
+        "total": 199403650906.0179,
+        "last": 101373.3262766558
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [
+      [
+        28,
+        60,
+        1
+      ],
+      [
+        60,
+        64,
+        -1
+      ],
+      [
+        64,
+        78,
+        1
+      ],
+      [
+        78,
+        79,
+        -1
+      ],
+      [
+        79,
+        85,
+        1
+      ],
+      [
+        85,
+        118,
+        -1
+      ],
+      [
+        118,
+        122,
+        1
+      ],
+      [
+        122,
+        137,
+        -1
+      ],
+      [
+        137,
+        245,
+        1
+      ],
+      [
+        245,
+        299,
+        -1
+      ],
+      [
+        299,
+        315,
+        1
+      ],
+      [
+        315,
+        325,
+        -1
+      ],
+      [
+        325,
+        327,
+        1
+      ],
+      [
+        327,
+        330,
+        -1
+      ],
+      [
+        330,
+        403,
+        1
+      ],
+      [
+        403,
+        476,
+        -1
+      ],
+      [
+        476,
+        495,
+        1
+      ],
+      [
+        495,
+        501,
+        -1
+      ],
+      [
+        501,
+        559,
+        1
+      ],
+      [
+        559,
+        694,
+        -1
+      ],
+      [
+        694,
+        748,
+        1
+      ],
+      [
+        748,
+        764,
+        -1
+      ],
+      [
+        764,
+        783,
+        1
+      ],
+      [
+        783,
+        791,
+        -1
+      ],
+      [
+        791,
+        794,
+        1
+      ],
+      [
+        794,
+        831,
+        -1
+      ],
+      [
+        831,
+        943,
+        1
+      ],
+      [
+        943,
+        1010,
+        -1
+      ],
+      [
+        1010,
+        1123,
+        1
+      ],
+      [
+        1123,
+        1199,
+        -1
+      ],
+      [
+        1199,
+        1250,
+        1
+      ],
+      [
+        1250,
+        1254,
+        -1
+      ],
+      [
+        1254,
+        1279,
+        1
+      ],
+      [
+        1279,
+        1364,
+        -1
+      ],
+      [
+        1364,
+        1371,
+        1
+      ],
+      [
+        1371,
+        1386,
+        -1
+      ],
+      [
+        1386,
+        1466,
+        1
+      ],
+      [
+        1466,
+        1539,
+        -1
+      ],
+      [
+        1539,
+        1658,
+        1
+      ],
+      [
+        1658,
+        1726,
+        -1
+      ],
+      [
+        1726,
+        1798,
+        1
+      ],
+      [
+        1798,
+        1802,
+        -1
+      ],
+      [
+        1802,
+        1826,
+        1
+      ],
+      [
+        1826,
+        1904,
+        -1
+      ],
+      [
+        1904,
+        1987,
+        1
+      ]
+    ],
+    "equity": {
+      "count": 2000,
+      "first": 0,
+      "total": 23792678245.725723,
+      "last": 13188.52240573465
+    }
+  },
+  "strat_supertrend": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 0,
+        "offset": 0,
+        "count": 1991,
+        "first": 9,
+        "total": 199384690542.2196,
+        "last": 101458.59663253554
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [
+      [
+        30,
+        60,
+        1
+      ],
+      [
+        60,
+        65,
+        -1
+      ],
+      [
+        65,
+        86,
+        1
+      ],
+      [
+        86,
+        118,
+        -1
+      ],
+      [
+        118,
+        126,
+        1
+      ],
+      [
+        126,
+        140,
+        -1
+      ],
+      [
+        140,
+        245,
+        1
+      ],
+      [
+        245,
+        296,
+        -1
+      ],
+      [
+        296,
+        316,
+        1
+      ],
+      [
+        316,
+        331,
+        -1
+      ],
+      [
+        331,
+        420,
+        1
+      ],
+      [
+        420,
+        476,
+        -1
+      ],
+      [
+        476,
+        496,
+        1
+      ],
+      [
+        496,
+        510,
+        -1
+      ],
+      [
+        510,
+        560,
+        1
+      ],
+      [
+        560,
+        698,
+        -1
+      ],
+      [
+        698,
+        751,
+        1
+      ],
+      [
+        751,
+        766,
+        -1
+      ],
+      [
+        766,
+        796,
+        1
+      ],
+      [
+        796,
+        831,
+        -1
+      ],
+      [
+        831,
+        942,
+        1
+      ],
+      [
+        942,
+        1011,
+        -1
+      ],
+      [
+        1011,
+        1122,
+        1
+      ],
+      [
+        1122,
+        1203,
+        -1
+      ],
+      [
+        1203,
+        1250,
+        1
+      ],
+      [
+        1250,
+        1261,
+        -1
+      ],
+      [
+        1261,
+        1285,
+        1
+      ],
+      [
+        1285,
+        1366,
+        -1
+      ],
+      [
+        1366,
+        1378,
+        1
+      ],
+      [
+        1378,
+        1386,
+        -1
+      ],
+      [
+        1386,
+        1477,
+        1
+      ],
+      [
+        1477,
+        1550,
+        -1
+      ],
+      [
+        1550,
+        1658,
+        1
+      ],
+      [
+        1658,
+        1728,
+        -1
+      ],
+      [
+        1728,
+        1798,
+        1
+      ],
+      [
+        1798,
+        1811,
+        -1
+      ],
+      [
+        1811,
+        1826,
+        1
+      ],
+      [
+        1826,
+        1897,
+        -1
+      ],
+      [
+        1897,
+        1988,
+        1
+      ]
+    ],
+    "equity": {
+      "count": 2000,
+      "first": 0,
+      "total": 22887717080.642365,
+      "last": 12461.676157521797
+    }
+  },
+  "strat_trend": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 563540991,
+        "offset": 0,
+        "count": 1991,
+        "first": 9,
+        "total": 199444104893.2448,
+        "last": 101233.334982381
+      },
+      {
+        "color": 4288151807,
+        "offset": 0,
+        "count": 1971,
+        "first": 29,
+        "total": 199361558827.34998,
+        "last": 101410.27725504606
+      },
+      {
+        "color": 2021361407,
+        "offset": 0,
+        "count": 1901,
+        "first": 99,
+        "total": 198795760098.9392,
+        "last": 101102.04785972224
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [
+      [
+        315,
+        332,
+        -1
+      ],
+      [
+        495,
+        509,
+        -1
+      ],
+      [
+        765,
+        808,
+        1
+      ]
+    ],
+    "equity": {
+      "count": 2000,
+      "first": 0,
+      "total": 19688209819.434032,
+      "last": 9824.38949420934
+    }
+  },
+  "supertrend": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 1286557951,
+        "offset": 0,
+        "count": 1106,
+        "first": 29,
+        "total": 111015954677.66725,
+        "last": 101520.54616500587
+      },
+      {
+        "color": 4283585279,
+        "offset": 0,
+        "count": 885,
+        "first": 9,
+        "total": 88368735864.55235,
+        "last": 101458.59663253554
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "trix": {
+    "overlay": false,
+    "levels": [
+      0.0
+    ],
+    "plots": [
+      {
+        "color": 4098045695,
+        "offset": 0,
+        "count": 1948,
+        "first": 52,
+        "total": 462946.57527460385,
+        "last": -0.4444786956447899
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "vwap": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 2000,
+        "first": 0,
+        "total": 199064110997.2623,
+        "last": 100617.99921617602
+      },
+      {
+        "color": 1286557951,
+        "offset": 0,
+        "count": 0,
+        "first": null,
+        "total": 0,
+        "last": null
+      },
+      {
+        "color": 1286557951,
+        "offset": 0,
+        "count": 0,
+        "first": null,
+        "total": 0,
+        "last": null
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "vwma": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1981,
+        "first": 19,
+        "total": 199410223920.21475,
+        "last": 101444.93096697863
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "wma": {
+    "overlay": true,
+    "levels": [],
+    "plots": [
+      {
+        "color": 694353919,
+        "offset": 0,
+        "count": 1992,
+        "first": 8,
+        "total": 199452782498.32178,
+        "last": 101157.71806295867
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  },
+  "wr": {
+    "overlay": false,
+    "levels": [
+      -20.0,
+      -50.0,
+      -80.0
+    ],
+    "plots": [
+      {
+        "color": 2119680767,
+        "offset": 0,
+        "count": 1987,
+        "first": 13,
+        "total": -95188615.64409013,
+        "last": -88.54004828092553
+      }
+    ],
+    "labels": 0,
+    "segments": 0,
+    "boxes": 0,
+    "alerts": [],
+    "trades": [],
+    "equity": {
+      "count": 0,
+      "first": null,
+      "total": 0,
+      "last": null
+    }
+  }
+}

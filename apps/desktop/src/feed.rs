@@ -303,23 +303,97 @@ pub async fn snapshot(c: &reqwest::Client, tx: &Tx, s: &str) -> Result<()> {
     }
     Ok(())
 }
+fn stream_url(symbol: &str, watch: &[String]) -> Result<String> {
+    fn valid(s: &str) -> bool {
+        !s.is_empty() && s.len() <= 32 && s.bytes().all(|x| x.is_ascii_alphanumeric() || x == b'_')
+    }
+    if !valid(symbol) {
+        return Err("Invalid Binance symbol".into());
+    }
+    let k = symbol.to_ascii_lowercase();
+    let mut streams = vec![
+        format!("{k}@kline_1m"),
+        format!("{k}@aggTrade"),
+        format!("{k}@depth20"),
+    ];
+    for s in watch.iter().filter(|s| valid(s)).take(25) {
+        let ticker = format!("{}@miniTicker", s.to_ascii_lowercase());
+        if !streams.contains(&ticker) {
+            streams.push(ticker);
+        }
+    }
+    Ok(format!(
+        "https://data-stream.binance.vision/stream?streams={}",
+        streams.join("/")
+    ))
+}
+
+// Use the same system proxy, CONNECT tunnel and trusted roots as REST. Hand the
+// upgraded transport to tungstenite only after verifying the server's response.
+async fn upgrade(
+    http: &reqwest::Client,
+    url: &str,
+) -> Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
+    use tokio_tungstenite::tungstenite::{
+        handshake::client::generate_key,
+        handshake::derive_accept_key,
+        protocol::{Role, WebSocketConfig},
+    };
+    let key = generate_key();
+    let response = http
+        .get(url)
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", &key)
+        .send()
+        .await
+        .map_err(|e| format!("WebSocket handshake failed ({})", e.without_url()))?;
+    if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
+        return Err(format!("WebSocket HTTP {}", response.status()));
+    }
+    let headers = response.headers();
+    let has = |name: &str, token: &str| {
+        headers
+            .get_all(name)
+            .iter()
+            .filter_map(|x| x.to_str().ok())
+            .flat_map(|s| s.split(','))
+            .any(|s| s.trim().eq_ignore_ascii_case(token))
+    };
+    if !has("connection", "upgrade")
+        || !has("upgrade", "websocket")
+        || headers
+            .get("sec-websocket-accept")
+            .and_then(|v| v.to_str().ok())
+            != Some(derive_accept_key(key.as_bytes()).as_str())
+        || headers.contains_key("sec-websocket-extensions")
+        || headers.contains_key("sec-websocket-protocol")
+    {
+        return Err("Invalid WebSocket handshake".into());
+    }
+    let io = response
+        .upgrade()
+        .await
+        .map_err(|_| "WebSocket upgrade failed")?;
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(1024 * 1024))
+        .max_frame_size(Some(1024 * 1024));
+    Ok(tokio_tungstenite::WebSocketStream::from_raw_socket(io, Role::Client, Some(config)).await)
+}
 async fn stream(tx: &Tx, s: &str, watch: &[String]) -> Result<()> {
-    let k = s.to_ascii_lowercase();
-    let tickers = watch
-        .iter()
-        .take(25)
-        .map(|w| format!("/{}@miniTicker", w.to_ascii_lowercase()))
-        .collect::<String>();
-    let url = format!(
-        "wss://data-stream.binance.vision/stream?streams={k}@kline_1m/{k}@aggTrade/{k}@depth20@1000ms{tickers}"
-    );
-    let (mut ws, _) = timeout(
-        Duration::from_secs(10),
-        tokio_tungstenite::connect_async(url),
-    )
-    .await
-    .map_err(|_| "Socket timeout")?
-    .map_err(|_| "Streaming unavailable")?;
+    let url = stream_url(s, watch)?;
+    let http = reqwest::Client::builder()
+        .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    stream_to(tx, &http, &url).await
+}
+async fn stream_to(tx: &Tx, http: &reqwest::Client, url: &str) -> Result<()> {
+    let mut ws = timeout(Duration::from_secs(12), upgrade(http, url))
+        .await
+        .map_err(|_| "WebSocket handshake timed out")??;
     let mut last = tokio::time::Instant::now();
     let mut live = false;
     loop {
@@ -327,9 +401,13 @@ async fn stream(tx: &Tx, s: &str, watch: &[String]) -> Result<()> {
             .await
             .map_err(|_| "No recent events")?
             .ok_or("Disconnected")?
-            .map_err(|_| "Stream interrupted")?;
-        if let Ok(txt) = msg.to_text()
-            && let Some(e) = parse_event(txt)?
+            .map_err(|e| format!("Stream interrupted ({e})"))?;
+        if msg.is_close() {
+            return Err("Stream closed".into());
+        }
+        // Reading again flushes tungstenite's automatic pong with the original payload.
+        if msg.is_text()
+            && let Some(e) = parse_event(msg.to_text().map_err(|_| "Bad frame")?)?
         {
             if matches!(e, Event::Candle(_) | Event::Trade(_)) {
                 last = tokio::time::Instant::now();
@@ -345,6 +423,16 @@ async fn stream(tx: &Tx, s: &str, watch: &[String]) -> Result<()> {
             return Err("No recent prices".into());
         }
     }
+}
+/// Exercise the socket itself. No history or polling data can satisfy this check.
+pub fn stream_check() -> Feed {
+    let (tx, rx) = sync_channel(4096);
+    let job = tokio::spawn(async move {
+        if let Err(e) = stream(&tx, "BTCUSDT", &["ETHUSDT".into()]).await {
+            let _ = tx.try_send(Event::Status(e));
+        }
+    });
+    Feed { rx, job }
 }
 pub fn client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -368,15 +456,19 @@ pub fn start(venue: Venue, s: String, watch: Vec<String>) -> Feed {
                         let _ = tx.try_send(Event::Status("Snapshot • Connecting stream".into()));
                         let err = stream(&tx, &s, &watch).await.unwrap_err();
                         let _ = tx.try_send(Event::Status(format!("{err} • Getting snapshot")));
-                        let mut message = "Reconnecting".to_owned();
-                        for _ in 0..60 {
+                        let mut error = None;
+                        for _ in 0..6 {
                             if let Err(e) = snapshot(&c, &tx, &s).await {
-                                message = format!("{e} • Retrying");
+                                error = Some(format!("{e} • Retrying"));
                                 break;
                             }
                             let _ = tx.try_send(Event::Status("Polling • 5s".into()));
                             sleep(Duration::from_secs(5)).await;
                         }
+                        let Some(message) = error else {
+                            delay = 5;
+                            continue;
+                        };
                         message
                     } else {
                         let _ = tx.try_send(Event::Status(if venue == Venue::Frankfurter {
@@ -416,4 +508,82 @@ fn parse_trade() {
     };
     assert!(!t.buy);
     assert_eq!(t.amount, 2.);
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+    use std::net::TcpListener;
+    use tokio_tungstenite::tungstenite::{self, Message};
+
+    #[test]
+    fn subscriptions_are_bounded_and_cannot_inject_streams() {
+        let watch = ["ETHUSDT", "ethusdt", "BTC/USDT", "?x", "A@aggTrade", ""].map(String::from);
+        let url = stream_url("BTCUSDT", &watch).unwrap();
+        assert!(
+            url.ends_with("btcusdt@kline_1m/btcusdt@aggTrade/btcusdt@depth20/ethusdt@miniTicker")
+        );
+        assert!(stream_url("bad?query", &[]).is_err());
+    }
+
+    #[tokio::test]
+    async fn upgrade_ping_combined_frames_and_close() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/stream", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut ws = tungstenite::accept(socket).unwrap();
+            ws.send(Message::Ping(vec![7, 42].into())).unwrap();
+            assert_eq!(ws.read().unwrap(), Message::Pong(vec![7, 42].into()));
+            for msg in [
+                r#"{"data":{"e":"kline","k":{"t":12,"o":"1","h":"3","l":"1","c":"2","v":"9"}}}"#,
+                r#"{"data":{"lastUpdateId":123,"bids":[["1","3"]],"asks":[["2","4"]]}}"#,
+                r#"{"data":{"e":"aggTrade","a":456,"m":false,"T":15,"p":"2","q":"8"}}"#,
+                r#"{"data":{"e":"24hrMiniTicker","s":"BTCUSDT","c":"8","o":"7"}}"#,
+            ] {
+                ws.send(Message::Text(msg.into())).unwrap();
+            }
+            ws.close(None).unwrap();
+        });
+        let (tx, rx) = sync_channel(10);
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .http1_only()
+            .build()
+            .unwrap();
+        assert_eq!(
+            stream_to(&tx, &http, &url).await.unwrap_err(),
+            "Stream closed"
+        );
+        server.join().unwrap();
+        assert!(matches!(rx.try_recv(),Ok(Event::Status(s)) if s=="Streaming"));
+        assert!(matches!(rx.try_recv(),Ok(Event::Candle(b)) if b.c==2.));
+        assert!(matches!(rx.try_recv(),Ok(Event::Book(b)) if b.sequence==123));
+        assert!(matches!(rx.try_recv(),Ok(Event::Trade(p)) if p.id==456));
+        assert!(matches!(rx.try_recv(),Ok(Event::Quote(s,8.,7.)) if s=="BTCUSDT"));
+    }
+
+    #[tokio::test]
+    async fn invalid_accept_header_is_rejected() {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/stream", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut buf = [0; 2048];
+            assert!(s.read(&mut buf).unwrap() > 0);
+            s.write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: incorrect\r\n\r\n").unwrap();
+        });
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .http1_only()
+            .build()
+            .unwrap();
+        assert!(matches!(upgrade(&http,&url).await,Err(e) if e=="Invalid WebSocket handshake"));
+        server.join().unwrap();
+    }
 }

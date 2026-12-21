@@ -8,13 +8,13 @@ Native Rust desktop charts, order flow and local strategy research. Runs offline
 
 ## Start
 
-Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. Keep the wick-pine executable next to wickstride. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
+Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 3 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
 
-1. The initial chart uses deterministic **Demo** prices. Select the data source at the top to load Binance spot BTCUSDT, or choose another source. Binance spot uses public REST history and a WebSocket feed. **Streaming** appears only after stream activity. If sockets fail the app tries HTTPS trades and depth every five seconds. Polling may miss trades and price crossings.
+1. The initial chart uses deterministic **Demo** prices. Select the data source at the top to load Binance spot BTCUSDT, or choose another source. Binance spot uses public REST history and a WebSocket feed. **Streaming** appears only after stream activity. The WebSocket handshake uses the HTTPS client’s proxy and trust settings. If the stream fails, the app polls HTTPS trades and depth every five seconds and retries the socket after six successful snapshots. Polling may miss trades and price crossings.
 2. Scroll to zoom under the pointer. Drag to pan. Double-click or press Home to reset. Choose Layout for 41 multi-chart presets. Click a chart to change its interval. Layouts share a symbol and crosshair. Drag with a drawing tool to place an annotation. Ctrl or Cmd Z undoes a drawing. Add Shift to redo.
 3. Press Ctrl or Cmd K to find a symbol or command. Use a venue-specific ticker. Switching from a CSV via search opens Demo. Right-click a watchlist item to remove it.
 4. Press R for replay. Step with left and right arrows or use Space to play and pause. The slider counts source bars. Each interval is reconstructed from the visible prefix. Returning to the feed reconnects.
-5. Choose Pine editor and Run on chart. Select Strategy tester for equity, trades and drawdown. Use any of the three strat_ scripts to test. Script code is local. The Go compatibility worker runs separately with a timeout. Use trusted scripts only. The worker is not a security sandbox.
+5. Choose Pine editor and Run on chart. Select Strategy tester for equity, trades and drawdown. Use any of the three strat_ scripts to test. Script code is local. The built-in Rust runtime interprets a subset of Pine v5 and v6 syntax. Use trusted scripts only. See [supported features and limits](docs/PINE.md).
 6. Select Paper trading or press Ctrl or Cmd P to simulate long-only orders with adjustable slippage and fees. Journal records notes and tags per fill. Replay and paper balances are separate per data source and symbol. Snapshot opens a separate window with up to 2,000 recorded chart bars, annotations, available Pine output and the most recent depth snapshot. Account values use quote units, with no leverage, lot sizing or contract multipliers.
 7. Open Workspace → Settings to change zoom, contrast and appearance or export a workspace. Local SQLite data includes notes, scripts and trade history. Exported JSON includes notes and script text. Inspect it before sharing.
 
@@ -65,7 +65,7 @@ timestamp,open,high,low,close,volume
 
 ## Command line
 
-Run `wickstride --help` for the command list or `wickstride --version` for the build version. On macOS the executable is inside `Wickstride.app/Contents/MacOS`. From the repository after a debug build, try
+Run `wickstride --stream-check` to confirm the Binance WebSocket itself delivers candles, trades and depth. This check never uses the polling fallback. Run `wickstride --help` for the command list or `wickstride --version` for the build version. On macOS the executable is inside `Wickstride.app/Contents/MacOS`. From the repository after a debug build, try
 
 ```sh
 target/debug/wickstride --backtest data.csv indicators/strat_ma_cross.pine
@@ -76,14 +76,14 @@ JSON includes bar count, interval, metrics, trade records, equity and warnings. 
 
 ## Build
 
-Install stable Rust with rustfmt, Git, Go 1.27 or newer, Python 3.11+ and a C toolchain. Linux requires a working X11 or Wayland desktop with Vulkan or OpenGL support. At repository root run
+Install stable Rust with rustfmt and a C toolchain. Packaging additionally uses Python 3.11+. Linux requires a working X11 or Wayland desktop with Vulkan or OpenGL support. At repository root run
 
 ```sh
-python3 tools/package.py --debug
+cargo build --locked
 target/debug/wickstride
 ```
 
-Omit --debug to create optimized binaries in dist. The packaging script fetches two MIT-licensed packages from the pinned OpenBar commit, builds the isolated worker, runs Rust tests and verifies all 30 scripts against deterministic candles. Plain cargo build builds the Rust application without that helper.
+Run `python3 tools/package.py` to build an optimized release in `dist/desktop`. Pass `--debug` for a development build. Packaging runs the Rust tests and verifies all 30 scripts on deterministic candles. The scripts and standard formulas are bundled at compile time. No Go installation or separate Pine executable is needed.
 
 ```sh
 cargo test --workspace --locked

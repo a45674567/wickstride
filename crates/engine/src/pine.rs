@@ -1,6 +1,9 @@
 use crate::Bar;
 use serde::Deserialize;
-use std::process::{Command, Stdio};
+mod parser;
+mod runtime;
+mod strategy;
+mod ta;
 
 pub const SCRIPTS: [(&str, &str); 30] = [
     ("aroon", include_str!("../../../indicators/aroon.pine")),
@@ -96,7 +99,7 @@ pub struct Trade {
     pub pnl: f64,
     pub fee: f64,
 }
-#[derive(Deserialize, serde::Serialize, Clone, Debug)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "PascalCase")]
 pub struct Output {
     pub overlay: bool,
@@ -119,37 +122,21 @@ pub fn run(
     if bars.is_empty() || bars.len() > 100000 || source.len() > 128000 {
         return Err("Supply 1–100,000 bars and a script up to 128 KB".into());
     }
-    let exe = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name(format!("wick-pine{}", std::env::consts::EXE_SUFFIX));
-    let mut cmd = Command::new(exe);
-    cmd.env_clear();
-    #[cfg(windows)]
-    if let Some(system) = std::env::var_os("SystemRoot") {
-        cmd.env("SystemRoot", system);
+    if !bars.iter().all(Bar::valid) {
+        return Err("Invalid OHLCV data".into());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Keep wick-pine next to wickstride. {e}"))?;
-    let req = serde_json::json!({"Source":source,"Bars":bars,"Minutes":minutes,"Symbol":symbol,"Closed":closed,"Tick":if bars[0].c.abs()<10.{0.00001}else{0.01}});
-    let written = serde_json::to_writer(child.stdin.take().unwrap(), &req);
-    let res = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !res.status.success() {
-        return Err(String::from_utf8_lossy(&res.stderr)
-            .chars()
-            .take(400)
-            .collect());
-    }
-    written.map_err(|e| e.to_string())?;
-    serde_json::from_slice(&res.stdout).map_err(|e| e.to_string())
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("pine".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                let script = parser::parse(source)?;
+                runtime::execute(&script, bars, symbol, minutes, closed)
+            })
+            .map_err(|e| e.to_string())?
+            .join()
+            .map_err(|_| "Script evaluation failed".to_string())?
+    })
 }
 pub fn verify() -> Result<(), String> {
     let bars = crate::sample("BTCUSDT", 2000);

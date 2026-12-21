@@ -17,8 +17,8 @@ def package(src, target, out):
     mac = target == "macos-arm64"
     folder = "Wickstride.app/Contents/MacOS/" if mac else ""
     ext = ".exe" if target == "windows-x64" else ""
-    commands = {folder + name + ext for name in ("wickstride", "wick-pine")}
-    required = commands | {"LICENSE", "OpenBar-LICENSE", "Go-LICENSE", "README.md",
+    commands = {folder + "wickstride" + ext}
+    required = commands | {"LICENSE", "OpenBar-LICENSE", "README.md",
                            "THIRD_PARTY.md", "DEPENDENCY-LICENSES.txt", "DEPENDENCIES.txt", "OFL.txt"}
     if mac:
         required.update(["Wickstride.app/Contents/Info.plist",

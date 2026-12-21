@@ -18,7 +18,7 @@ Use the existing egui components and semantic colors in `apps/desktop/src/theme.
 
 ## Commands
 
-Follow the [GNU command-line conventions](https://www.gnu.org/prep/standards/html_node/Command_002dLine-Interfaces.html). Keep help and version independent of the desktop, network and Pine helper.
+Follow the [GNU command-line conventions](https://www.gnu.org/prep/standards/html_node/Command_002dLine-Interfaces.html). Keep help and version independent of the desktop, network and Pine runtime.
 
 - Document supported operations in `wickstride --help`. Expose the package version and license with `--version`.
 - Preserve short and long options, including `-o FILE`, `--output FILE` and `--output=FILE`. Support `--` for paths beginning with a dash and `-` for standard streams.
