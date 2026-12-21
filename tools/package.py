@@ -54,6 +54,13 @@ if __name__ == "__main__":
         with (dest / "DEPENDENCIES.txt").open("w", encoding="utf8") as f:
             for pkg in meta["packages"]:
                 print(pkg["name"], pkg["version"], pkg["license"], pkg["repository"], file=f)
+        with (dest / "DEPENDENCY-LICENSES.txt").open("w", encoding="utf8") as f:
+            for pkg in meta["packages"]:
+                folder = Path(pkg["manifest_path"]).parent
+                for item in sorted(folder.iterdir()):
+                    if item.is_file() and item.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")):
+                        print(pkg["name"], pkg["version"], item.name, file=f)
+                        print(item.read_text(encoding="utf8", errors="replace"), file=f)
         if sys.platform == "darwin":
             import plistlib
             contents = dest / "Wickstride.app/Contents"

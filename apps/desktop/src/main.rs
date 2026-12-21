@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod chart;
+mod cme;
 mod feed;
+mod journal;
+mod lab;
 mod panels;
 mod state;
 mod theme;
@@ -25,6 +28,46 @@ async fn main() -> Result<(), String> {
     let args = std::env::args().collect::<Vec<_>>();
     match args.get(1).map(String::as_str) {
         Some("--verify") => return pine::verify(),
+        Some("--snapshot-check") => {
+            let (tx, rx) = std::sync::mpsc::sync_channel(512);
+            feed::snapshot(&feed::client(), &tx, "BTCUSDT").await?;
+            let (mut depth, mut trades, mut candles) = (0, 0, 0);
+            for msg in rx.try_iter() {
+                match msg {
+                    Tick::Book(b) => depth = b.bids.len() + b.asks.len(),
+                    Tick::Trade(_) => trades += 1,
+                    Tick::Candle(_) => candles += 1,
+                    _ => {}
+                }
+            }
+            println!("{trades} trades, {depth} depth levels, {candles} candles");
+            if depth == 0 || trades == 0 || candles == 0 {
+                return Err("Incomplete market snapshot".into());
+            }
+            return Ok(());
+        }
+        Some("--stream-check") => {
+            let f = feed::start(Venue::Binance, "BTCUSDT".into(), vec![]);
+            let start = Instant::now();
+            let (mut candle, mut book, mut trade) = (false, false, false);
+            while start.elapsed().as_secs() < 25 {
+                match f.rx.recv_timeout(Duration::from_secs(2)) {
+                    Ok(Tick::Candle(_)) => candle = true,
+                    Ok(Tick::Book(_)) => book = true,
+                    Ok(Tick::Trade(_)) => trade = true,
+                    Ok(Tick::Status(s)) if s.contains("Getting snapshot") => return Err(s),
+                    Ok(Tick::Status(s)) => println!("{s}"),
+                    _ => {}
+                }
+                if candle && book && trade {
+                    println!("Received candles, depth and trades");
+                    return Ok(());
+                }
+            }
+            return Err(format!(
+                "Missing stream events. Candles {candle}, book {book}, trades {trade}"
+            ));
+        }
         Some("--quotes") => {
             let bars = feed::history(&feed::client(), Venue::Binance, "BTCUSDT").await?;
             println!(
@@ -83,12 +126,24 @@ enum Panel {
     Flow,
     Paper,
     Journal,
+    Scanner,
+    Lab,
     Alerts,
     Data,
     Settings,
 }
+type DownloadJob = Receiver<Result<(String, Vec<Bar>), String>>;
 type ScriptJob = Receiver<Result<pine::Output, String>>;
 struct App {
+    pine_path: String,
+    watch_script: bool,
+    checked: Instant,
+    contract: String,
+    day: String,
+    download: Option<DownloadJob>,
+    review: Option<journal::Review>,
+    scanner: lab::Scanner,
+    lab: Option<Result<engine::research::Lab, String>>,
     w: Workspace,
     db: Option<Store>,
     feed: Option<feed::Feed>,
@@ -150,6 +205,15 @@ impl App {
             .unwrap_or_default();
         ctx.set_zoom_factor(w.scale);
         let mut app = Self {
+            pine_path: String::new(),
+            watch_script: false,
+            checked: Instant::now(),
+            contract: "".into(),
+            day: "".into(),
+            download: None,
+            review: None,
+            scanner: Default::default(),
+            lab: None,
             w,
             db,
             notice,
@@ -190,6 +254,8 @@ impl App {
         app
     }
     fn connect(&mut self) {
+        self.scanner = Default::default();
+        self.lab = None;
         self.feed = None;
         self.flow = Flow::default();
         self.quotes.clear();
@@ -234,7 +300,12 @@ impl App {
                 self.status = "Simulated prices".into();
             }
             Venue::File => {
-                self.status = "CSV • Historical".into();
+                self.status = if self.w.symbol.starts_with("CME-") {
+                    "Databento • Historical"
+                } else {
+                    "CSV • Historical"
+                }
+                .into();
                 self.base = infer(&self.bars);
             }
             _ => {
@@ -257,10 +328,10 @@ impl App {
         self.level = self.bars.last().map_or(0., |b| b.c);
     }
     fn save_workspace(&mut self) {
-        if let Some(db) = &self.db {
-            if let Err(e) = db.put("workspace", &self.w) {
-                self.notice = e
-            }
+        if let Some(db) = &self.db
+            && let Err(e) = db.put("workspace", &self.w)
+        {
+            self.notice = e
         }
         self.last_save = Instant::now();
     }
@@ -280,10 +351,10 @@ impl App {
                     }
                     self.flow = Flow::default();
                     changed = true;
-                    if let Some(d) = &self.db {
-                        if let Err(e) = d.cache(&self.w.key(), &self.bars) {
-                            self.notice = e
-                        }
+                    if let Some(d) = &self.db
+                        && let Err(e) = d.cache(&self.w.key(), &self.bars)
+                    {
+                        self.notice = e
                     }
                 }
                 Tick::Status(s) => self.status = s,
@@ -332,10 +403,40 @@ impl App {
         self.w.intervals[self.active]
     }
     fn invalidate(&mut self) {
+        self.lab = None;
         self.job = None;
         self.result = None;
         self.script_dirty = true;
         self.script_error.clear();
+    }
+    fn load_script(&mut self) {
+        let path = std::path::Path::new(&self.pine_path);
+        if path.extension().and_then(|x| x.to_str()) != Some("pine")
+            || !path.is_file()
+            || path.metadata().map_or(true, |m| m.len() > 128000)
+        {
+            self.watch_script = false;
+            self.notice = "Select an existing .pine file up to 128 KB".into();
+            return;
+        }
+        match std::fs::read_to_string(path) {
+            Ok(s) => {
+                if s != self.w.source || !self.script_on {
+                    self.w.script = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    self.w.source = s;
+                    self.invalidate();
+                    self.run()
+                }
+            }
+            Err(e) => {
+                self.notice = e.to_string();
+                self.watch_script = false;
+            }
+        }
     }
     fn run(&mut self) {
         if self.visible().is_empty() {
@@ -525,11 +626,44 @@ impl eframe::App for App {
         let t = Theme::new(dark, self.w.contrast);
         t.apply(ctx);
         self.events(ctx);
+        if self.watch_script {
+            ctx.request_repaint_after(Duration::from_secs(1));
+            if self.checked.elapsed().as_secs() >= 1 {
+                self.load_script();
+                self.checked = Instant::now()
+            }
+        }
+
+        if let Some(rx) = &self.download {
+            ctx.request_repaint_after(Duration::from_millis(200));
+            if let Ok(r) = rx.try_recv() {
+                self.download = None;
+                match r {
+                    Err(e) => self.notice = e,
+                    Ok((name, bars)) => {
+                        self.w.venue = Venue::File;
+                        self.w.symbol = name;
+                        self.w.intervals = Workspace::default().intervals;
+                        if let Some(db) = &self.db
+                            && let Err(e) = db.cache(&self.w.key(), &bars)
+                        {
+                            self.notice = e
+                        }
+                        self.connect();
+                        self.bars = bars;
+                        self.status = "Databento • Historical".into();
+                        self.panel = Panel::Chart;
+                    }
+                }
+            }
+        }
         self.keyboard(ctx);
         if self.playing
             && let Some(n) = self.replay
         {
-            if self.last_step.elapsed().as_secs_f32() >= 1. / self.speed {
+            if self.last_step.elapsed().as_secs_f32() >= 1. / self.speed
+                && (!self.script_on || (self.job.is_none() && !self.script_dirty))
+            {
                 if n < self.bars.len() {
                     self.seek(n + 1)
                 } else {
@@ -551,7 +685,7 @@ impl eframe::App for App {
             }
             ctx.request_repaint_after(Duration::from_millis(40));
         }
-        if self.script_on && self.job.is_none() && self.script_dirty {
+        if self.script_on && !self.bars.is_empty() && self.job.is_none() && self.script_dirty {
             if self.ran.elapsed().as_millis() > 250 {
                 self.run()
             } else {
@@ -572,6 +706,7 @@ impl eframe::App for App {
             .frame(Frame::NONE.fill(t.grid))
             .show(ctx, |ui| self.charts(ui, t));
         self.palette(ctx);
+        self.review_window(ctx, t);
         if self.last_save.elapsed().as_secs() >= 5 {
             self.save_workspace()
         }

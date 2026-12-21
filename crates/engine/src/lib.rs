@@ -3,6 +3,7 @@ pub mod flow;
 pub mod layouts;
 pub mod paper;
 pub mod pine;
+pub mod research;
 
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};

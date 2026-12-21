@@ -4,17 +4,27 @@ Native Rust desktop charts, order flow and local strategy research. Runs offline
 
 **Development preview.** Paper trading only. Quotes may be delayed or unavailable. Simulated fills are simplified and do not predict actual execution.
 
+![Wickstride in offline mode](docs/workspace.png)
+
 ## Start
 
-Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. Keep the wick-pine executable next to wickstride. Binaries are unsigned. Windows SmartScreen or macOS Gatekeeper may require review.
+Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. Keep the wick-pine executable next to wickstride. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
 
-1. The initial chart uses deterministic **Demo** prices. Select the data source at the top to load Binance spot BTCUSDT, or choose another source. Binance spot uses public REST history and a WebSocket feed. **Streaming** appears only after stream activity.
+1. The initial chart uses deterministic **Demo** prices. Select the data source at the top to load Binance spot BTCUSDT, or choose another source. Binance spot uses public REST history and a WebSocket feed. **Streaming** appears only after stream activity. If sockets fail the app tries HTTPS trades and depth every five seconds. Polling may miss trades and price crossings.
 2. Scroll to zoom under the pointer. Drag to pan. Double-click or press Home to reset. Choose Layout for 41 multi-chart presets. Click a chart to change its interval. Layouts share a symbol and crosshair. Drag with a drawing tool to place an annotation. Ctrl or Cmd Z undoes a drawing. Add Shift to redo.
 3. Press Ctrl or Cmd K to find a symbol or command. Use a venue-specific ticker. Switching from a CSV via search opens Demo. Right-click a watchlist item to remove it.
 4. Press R for replay. Step with left and right arrows or use Space to play and pause. The slider counts source bars. Each interval is reconstructed from the visible prefix. Returning to the feed reconnects.
 5. Choose Pine editor and Run on chart. Select Strategy tester for equity, trades and drawdown. Use any of the three strat_ scripts to test. Script code is local. The Go compatibility worker runs separately with a timeout. Use trusted scripts only. The worker is not a security sandbox.
-6. Select Paper trading to simulate a long-only market fill at the visible close with adjustable slippage and fees. Journal records notes and tags per fill. Replay and paper balances are separate per data source and symbol. Account values use quote units, with no leverage, lot sizing or contract multipliers.
+6. Select Paper trading to simulate a long-only market fill at the visible close with adjustable slippage and fees. Journal records notes and tags per fill. Replay and paper balances are separate per data source and symbol. Snapshot opens a separate window with up to 2,000 recorded chart bars, annotations, available Pine output and the most recent depth snapshot. Account values use quote units, with no leverage, lot sizing or contract multipliers.
 7. Open Workspace → Settings to change zoom, contrast and appearance or export a workspace. Local SQLite data includes notes, scripts and trade history. Exported JSON includes notes and script text. Inspect it before sharing.
+
+## Research tools
+
+- Screener scans up to 25 watchlist symbols and filters by RSI, gains or price above EMA 26. A scan uses one request per symbol. Use Demo to try it offline.
+- Research compares nine long-only EMA crossover models with a fixed 75/25 split and four expanding walk-forward windows. Trades use next-bar opens, configurable costs and flat starts. Re-run after changing inputs.
+- Pine editor → Local script loads a trusted file and optionally reloads it when changed. Save a copy writes to a new file. Bundled scripts use the original OpenBar input labels.
+
+![The strategy tester running on synthetic data](docs/backtest.png)
 
 ## Data
 
@@ -27,9 +37,10 @@ Download the archive for your platform from [Releases](https://github.com/a45674
 | Frankfurter | Daily reference FX values, shown as a line |
 | Alpaca | IEX one-minute US stock data with APCA_API_KEY_ID and APCA_API_SECRET_KEY |
 | Twelve Data | One-minute FX and stock data with TWELVE_DATA_API_KEY |
+| CME via Databento | Manual one-day GLBX.MDP3 historical request with DATABENTO_API_KEY. Provider charges may apply. |
 | CSV | Local historical data including exported futures and equities |
 
-Provider access depends on region, entitlements and rate limits. Supply optional API keys through the process environment. Use data-only credentials. Select a provider to connect. Its selection persists on restart. Prices and charts use UTC. No paid CME feed is included.
+Provider access depends on region, entitlements and rate limits. Supply optional API keys through the process environment. Use data-only credentials. Select a provider to connect. Its selection persists on restart. Prices and charts use UTC. No market data subscription is bundled. For CME use Workspace → Data → CME futures and specify a raw contract code and a completed UTC date. Requests are never made automatically.
 
 Import CSV through Workspace → Data. Use ascending, unique Unix millisecond timestamps. Files have a header and comma-separated decimal values. A new export path must not already exist.
 
@@ -54,6 +65,7 @@ Omit --debug to create optimized binaries in dist. The packaging script fetches 
 cargo test --workspace --locked
 target/debug/wickstride --verify
 target/debug/wickstride --quotes
+target/debug/wickstride --snapshot-check
 target/debug/wickstride --backtest data.csv indicators/strat_ma_cross.pine
 ```
 

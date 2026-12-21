@@ -271,6 +271,38 @@ fn parse_event(msg: &str) -> Result<Option<Event>> {
         _ => None,
     })
 }
+/// Poll complete snapshots when a network permits HTTPS but blocks WebSockets.
+/// Trade IDs are deduplicated by Flow. Gaps can occur in highly active markets.
+pub async fn snapshot(c: &reqwest::Client, tx: &Tx, s: &str) -> Result<()> {
+    let base = "https://data-api.binance.vision/api/v3";
+    let (book, prints, bars) = tokio::try_join!(
+        get(c.get(format!("{base}/depth?symbol={s}&limit=20"))),
+        get(c.get(format!("{base}/aggTrades?symbol={s}&limit=250"))),
+        get(c.get(format!("{base}/klines?symbol={s}&interval=1m&limit=2")))
+    )?;
+    let send = |e| tx.try_send(e).map_err(|_| "Event queue full".to_string());
+    let mut last = 0;
+    for p in prints.as_array().ok_or("Missing trade data")? {
+        last = millis(&p["T"])?;
+        send(Event::Trade(Print {
+            time: last,
+            id: p["a"].as_u64().ok_or("No ID")?,
+            price: num(&p["p"])?,
+            amount: num(&p["q"])?,
+            buy: !p["m"].as_bool().ok_or("Missing aggressor")?,
+        }))?;
+    }
+    send(Event::Book(Depth {
+        time: last,
+        sequence: book["lastUpdateId"].as_u64().ok_or("No book ID")?,
+        bids: levels(&book["bids"])?,
+        asks: levels(&book["asks"])?,
+    }))?;
+    for v in bars.as_array().ok_or("No recent bars")? {
+        send(Event::Candle(fields(v, millis(&v[0])?, 5)?))?
+    }
+    Ok(())
+}
 async fn stream(tx: &Tx, s: &str, watch: &[String]) -> Result<()> {
     let k = s.to_ascii_lowercase();
     let tickers = watch
@@ -296,18 +328,18 @@ async fn stream(tx: &Tx, s: &str, watch: &[String]) -> Result<()> {
             .map_err(|_| "No recent events")?
             .ok_or("Disconnected")?
             .map_err(|_| "Stream interrupted")?;
-        if let Ok(txt) = msg.to_text() {
-            if let Some(e) = parse_event(txt)? {
-                if matches!(e, Event::Candle(_) | Event::Trade(_)) {
-                    last = tokio::time::Instant::now();
-                    if !live {
-                        tx.try_send(Event::Status("Streaming".into()))
-                            .map_err(|_| "Queue full")?;
-                        live = true;
-                    }
+        if let Ok(txt) = msg.to_text()
+            && let Some(e) = parse_event(txt)?
+        {
+            if matches!(e, Event::Candle(_) | Event::Trade(_)) {
+                last = tokio::time::Instant::now();
+                if !live {
+                    tx.try_send(Event::Status("Streaming".into()))
+                        .map_err(|_| "Queue full")?;
+                    live = true;
                 }
-                tx.try_send(e).map_err(|_| "Queue full")?;
             }
+            tx.try_send(e).map_err(|_| "Queue full")?;
         }
         if last.elapsed().as_secs() > 25 {
             return Err("No recent prices".into());
@@ -335,7 +367,17 @@ pub fn start(venue: Venue, s: String, watch: Vec<String>) -> Feed {
                     if venue == Venue::Binance {
                         let _ = tx.try_send(Event::Status("Snapshot • Connecting stream".into()));
                         let err = stream(&tx, &s, &watch).await.unwrap_err();
-                        format!("{err} • Retrying")
+                        let _ = tx.try_send(Event::Status(format!("{err} • Getting snapshot")));
+                        let mut message = "Reconnecting".to_owned();
+                        for _ in 0..60 {
+                            if let Err(e) = snapshot(&c, &tx, &s).await {
+                                message = format!("{e} • Retrying");
+                                break;
+                            }
+                            let _ = tx.try_send(Event::Status("Polling • 5s".into()));
+                            sleep(Duration::from_secs(5)).await;
+                        }
+                        message
                     } else {
                         let _ = tx.try_send(Event::Status(if venue == Venue::Frankfurter {
                             "Daily reference".into()

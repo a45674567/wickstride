@@ -59,14 +59,14 @@ pub const SCRIPTS: [(&str, &str); 30] = [
     ("wr", include_str!("../../../indicators/wr.pine")),
 ];
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct Plot {
     pub values: Vec<Option<f64>>,
     pub offset: i32,
     pub color: u32,
 }
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct Segment {
     pub a: i32,
@@ -76,14 +76,14 @@ pub struct Segment {
     #[serde(rename = "Box")]
     pub is_box: bool,
 }
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct Label {
     pub x: usize,
     pub y: f64,
     pub text: String,
 }
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct Trade {
     pub entry_bar: usize,
@@ -96,7 +96,7 @@ pub struct Trade {
     pub pnl: f64,
     pub fee: f64,
 }
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct Output {
     pub overlay: bool,
@@ -123,6 +123,11 @@ pub fn run(
         .map_err(|e| e.to_string())?
         .with_file_name(format!("wick-pine{}", std::env::consts::EXE_SUFFIX));
     let mut cmd = Command::new(exe);
+    cmd.env_clear();
+    #[cfg(windows)]
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        cmd.env("SystemRoot", system);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

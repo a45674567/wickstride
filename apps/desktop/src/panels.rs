@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{Theme, spark};
 use engine::Alert;
-const PANELS: [(Panel, &str); 9] = [
+const PANELS: [(Panel, &str); 11] = [
     (Panel::Chart, "Chart"),
     (Panel::Flow, "Order flow"),
     (Panel::Pine, "Pine editor"),
@@ -9,6 +9,8 @@ const PANELS: [(Panel, &str); 9] = [
     (Panel::Paper, "Paper trading"),
     (Panel::Journal, "Journal"),
     (Panel::Alerts, "Alerts"),
+    (Panel::Scanner, "Screener"),
+    (Panel::Lab, "Research"),
     (Panel::Data, "Data"),
     (Panel::Settings, "Settings"),
 ];
@@ -54,7 +56,7 @@ impl App {
                     }
                     ui.separator();
                     let interval0 = self.minutes();
-                    if ui.available_width() > 830. {
+                    if ctx.screen_rect().width() > 1040. {
                         for m in [1, 5, 15, 60] {
                             if self.base <= m {
                                 ui.selectable_value(
@@ -72,7 +74,7 @@ impl App {
                         {
                             "More".into()
                         } else {
-                            format!("{}", interval(self.minutes()))
+                            interval(self.minutes()).to_string()
                         },
                         |ui| {
                             for m in [1, 3, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440, 10080] {
@@ -186,7 +188,7 @@ impl App {
                 });
                 ui.add_space(2.);
                 ui.horizontal_wrapped(|ui| {
-                    for (p, s) in PANELS.iter().take(7) {
+                    for (p, s) in PANELS.iter().take(9) {
                         if ui.selectable_label(self.panel == *p, *s).clicked() {
                             self.panel = if self.panel == *p { Panel::Chart } else { *p }
                         }
@@ -271,6 +273,7 @@ impl App {
                             }
                         }
                         if ui.button("Remove").clicked() {
+                            self.watch_script = false;
                             self.script_on = false;
                             self.invalidate()
                         }
@@ -722,6 +725,8 @@ impl App {
                 ScrollArea::vertical()
                     .id_salt(format!("{:?}", self.panel))
                     .show(ui, |ui| match self.panel {
+                        Panel::Lab => self.lab(ui, t),
+                        Panel::Scanner => self.scanner(ui, t),
                         Panel::Data => self.data_panel(ui, t),
                         Panel::Settings => self.settings(ui),
                         Panel::Pine | Panel::Tester => self.research(ui, t),
@@ -788,6 +793,19 @@ impl App {
  _=>"Public spot market snapshots refresh every 30 seconds.",
  });
         ui.separator();
+        ui.collapsing("CME futures   ·   Databento",|ui|{
+ ui.label("One UTC day of historical minute bars. Requires DATABENTO_API_KEY. Your provider may charge for this request.");
+ ui.horizontal_wrapped(|ui|{
+ ui.add(TextEdit::singleline(&mut self.contract).hint_text("Contract, e.g. ESZ5").desired_width(150.));
+ ui.add(TextEdit::singleline(&mut self.day).hint_text("YYYY-MM-DD").desired_width(118.));
+ if ui.add_enabled(self.download.is_none()&&!self.contract.is_empty()&&!self.day.is_empty(),Button::new("Request one day")).clicked(){
+ let symbol=self.contract.trim().to_uppercase();let date=self.day.trim().to_owned();
+ let(tx,rx)=channel();self.download=Some(rx);
+ tokio::spawn(async move{let _=tx.send(cme::fetch(&symbol,&date).await.map(|bars|(format!("CME-{symbol}-{date}"),bars)));});
+ }
+ if self.download.is_some(){ui.spinner();}
+ });
+ });
         ui.label("Local file   ·   timestamp (UTC milliseconds), open, high, low, close, volume");
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -809,10 +827,10 @@ impl App {
                             .to_string_lossy()
                             .into_owned();
                         self.w.intervals = [infer(&data); 8];
-                        if let Some(db) = &self.db {
-                            if let Err(e) = db.cache(&self.w.key(), &data) {
-                                self.notice = e
-                            }
+                        if let Some(db) = &self.db
+                            && let Err(e) = db.cache(&self.w.key(), &data)
+                        {
+                            self.notice = e
                         }
                         self.connect();
                         self.bars = data;
@@ -879,6 +897,7 @@ impl App {
                         w.books = std::mem::take(&mut self.w.books);
                         self.w = w;
                         self.active = 0;
+                        self.watch_script = false;
                         self.script_on = false;
                         self.connect();
                         ui.ctx().set_zoom_factor(self.w.scale);
@@ -895,6 +914,7 @@ impl App {
                 .show_ui(ui, |ui| {
                     for &(key, src) in &pine::SCRIPTS {
                         if ui.selectable_label(self.w.script == key, key).clicked() {
+                            self.watch_script = false;
                             self.w.script = key.into();
                             self.w.source = src.into();
                             self.invalidate();
@@ -927,6 +947,28 @@ impl App {
             );
         });
         if self.panel == Panel::Pine {
+            ui.collapsing("Local script", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        TextEdit::singleline(&mut self.pine_path)
+                            .hint_text("Path to a trusted .pine file")
+                            .desired_width(320.),
+                    );
+                    if ui.button("Load and run").clicked() {
+                        self.load_script()
+                    }
+                    ui.checkbox(&mut self.watch_script, "Reload on changes");
+                    if ui.button("Save a copy").clicked() {
+                        use std::io::Write;
+                        self.notice = match std::fs::File::create_new(&self.pine_path)
+                            .and_then(|mut f| f.write_all(self.w.source.as_bytes()))
+                        {
+                            Ok(()) => "Saved script".into(),
+                            Err(e) => e.to_string(),
+                        }
+                    }
+                });
+            });
             if ui
                 .add(
                     TextEdit::multiline(&mut self.w.source)
@@ -937,6 +979,7 @@ impl App {
                 .changed()
             {
                 self.w.script = "Custom".into();
+                self.watch_script = false;
                 self.script_on = false;
                 self.invalidate();
             }
@@ -1011,7 +1054,13 @@ impl App {
             "Paper"
         };
         let key = format!("{mode} / {id}");
-        let account = self.w.books.entry(key).or_default();
+        let mut capture = None;
+        let mut restore = None;
+        let account = self.w.books.entry(key.clone()).or_default();
+        if account.fills.last().is_some_and(|f| f.t > bar.t) {
+            ui.label("This account has later fills. Advance replay to the last fill to see its balance and journal.");
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{mode}  ·  {}", self.w.symbol));
             ui.label(format!(
@@ -1039,10 +1088,13 @@ impl App {
                         self.notice =
                             match account.fill(&id, bar.t, bar.c, qty, self.w.fee, self.w.slippage)
                             {
-                                Ok(()) => format!(
-                                    "Simulated fill at {:.5}",
-                                    account.fills.last().unwrap().price
-                                ),
+                                Ok(()) => {
+                                    capture = Some(account.fills.len() - 1);
+                                    format!(
+                                        "Simulated fill at {:.5}",
+                                        account.fills.last().unwrap().price
+                                    )
+                                }
                                 Err(e) => e,
                             }
                     }
@@ -1055,7 +1107,7 @@ impl App {
             return;
         }
         let mut seek = None;
-        for f in account.fills.iter_mut().rev() {
+        for (index, f) in account.fills.iter_mut().enumerate().rev() {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.label(when(f.t, "%d %b %Y %H:%M"));
@@ -1064,7 +1116,10 @@ impl App {
                     format!("{} @ {:.5}", f.qty, f.price),
                 );
                 ui.monospace(format!("P&L {:+.2}    Fee {:.4}", f.pnl, f.fee));
-                if ui.button("Review").clicked() {
+                if ui.button("Snapshot").clicked() {
+                    restore = Some(index)
+                }
+                if ui.button("Replay").clicked() {
                     seek = Some(f.t)
                 }
             });
@@ -1083,6 +1138,29 @@ impl App {
                 });
             }
         }
+        if let Some(index) = capture {
+            let saved = self.snapshot();
+            if let Some(db) = &self.db
+                && let Err(e) = db.put(&format!("snapshot/{key}/{index}"), &saved)
+            {
+                self.notice = e
+            }
+            self.save_workspace();
+        }
+        if let Some(index) = restore {
+            if let Some(record) = self
+                .db
+                .as_ref()
+                .and_then(|db| db.get(&format!("snapshot/{key}/{index}")))
+            {
+                self.review = Some(journal::Review {
+                    record,
+                    view: Default::default(),
+                });
+            } else {
+                self.notice = "Snapshot unavailable for this fill".into()
+            }
+        }
         if let Some(stamp) = seek {
             let n = self.bars.partition_point(|b| b.t <= stamp);
             if n > 0 && self.bars[n - 1].t == stamp {
@@ -1094,7 +1172,7 @@ impl App {
         }
     }
     fn alerts(&mut self, ui: &mut Ui, t: Theme) {
-        ui.label("Local alerts monitor the active Binance spot stream while the app is running.");
+        ui.label("Local alerts monitor the active Binance spot chart while the app is running.");
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{} crosses", self.w.symbol));
             ui.add(DragValue::new(&mut self.level).speed(0.01).max_decimals(8));
@@ -1125,8 +1203,11 @@ impl App {
         });
     }
     fn orderflow(&mut self, ui: &mut Ui, t: Theme) {
-        if self.replay.is_some() || self.w.venue != Venue::Binance || self.status != "Streaming" {
-            ui.label("Order flow requires a live Binance spot stream. Candles alone do not contain order book data.");
+        if self.replay.is_some()
+            || self.w.venue != Venue::Binance
+            || !matches!(self.status.as_str(), "Streaming" | "Polling • 5s")
+        {
+            ui.label("Order flow requires a Binance spot connection. Candles alone do not contain order book data.");
             if ui.button("Choose market data").clicked() {
                 self.panel = Panel::Data
             }
