@@ -15,7 +15,7 @@ pub struct Capture {
     depth: Option<engine::flow::Depth>,
     delta: Option<f64>,
     script: Option<pine::Output>,
-    price: f64,
+    pub(super) price: f64,
 }
 pub struct Review {
     pub record: Capture,
@@ -132,6 +132,7 @@ impl App {
                         profile: false,
                         volume: true,
                         script: c.script.as_ref(),
+                        account: None,
                         drawings: &c.drawings,
                         tool: 0,
                         text: "",

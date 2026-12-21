@@ -1,9 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod chart;
+mod cli;
 mod cme;
 mod feed;
 mod journal;
 mod lab;
+mod orders;
 mod panels;
 mod state;
 mod theme;
@@ -25,75 +27,13 @@ use theme::{Theme, price, when};
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), String> {
-    let args = std::env::args().collect::<Vec<_>>();
-    match args.get(1).map(String::as_str) {
-        Some("--verify") => return pine::verify(),
-        Some("--snapshot-check") => {
-            let (tx, rx) = std::sync::mpsc::sync_channel(512);
-            feed::snapshot(&feed::client(), &tx, "BTCUSDT").await?;
-            let (mut depth, mut trades, mut candles) = (0, 0, 0);
-            for msg in rx.try_iter() {
-                match msg {
-                    Tick::Book(b) => depth = b.bids.len() + b.asks.len(),
-                    Tick::Trade(_) => trades += 1,
-                    Tick::Candle(_) => candles += 1,
-                    _ => {}
-                }
-            }
-            println!("{trades} trades, {depth} depth levels, {candles} candles");
-            if depth == 0 || trades == 0 || candles == 0 {
-                return Err("Incomplete market snapshot".into());
-            }
-            return Ok(());
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if !args.is_empty() {
+        if let Err(e) = cli::run(args).await {
+            eprintln!("wickstride: {e}");
+            std::process::exit(1)
         }
-        Some("--stream-check") => {
-            let f = feed::start(Venue::Binance, "BTCUSDT".into(), vec![]);
-            let start = Instant::now();
-            let (mut candle, mut book, mut trade) = (false, false, false);
-            while start.elapsed().as_secs() < 25 {
-                match f.rx.recv_timeout(Duration::from_secs(2)) {
-                    Ok(Tick::Candle(_)) => candle = true,
-                    Ok(Tick::Book(_)) => book = true,
-                    Ok(Tick::Trade(_)) => trade = true,
-                    Ok(Tick::Status(s)) if s.contains("Getting snapshot") => return Err(s),
-                    Ok(Tick::Status(s)) => println!("{s}"),
-                    _ => {}
-                }
-                if candle && book && trade {
-                    println!("Received candles, depth and trades");
-                    return Ok(());
-                }
-            }
-            return Err(format!(
-                "Missing stream events. Candles {candle}, book {book}, trades {trade}"
-            ));
-        }
-        Some("--quotes") => {
-            let bars = feed::history(&feed::client(), Venue::Binance, "BTCUSDT").await?;
-            println!(
-                "{} candles. Last UTC {} at {}",
-                bars.len(),
-                when(bars.last().unwrap().t, "%F %T"),
-                bars.last().unwrap().c
-            );
-            return Ok(());
-        }
-        Some("--backtest") if args.len() == 4 => {
-            let bars = engine::read_csv(std::fs::File::open(&args[2]).map_err(|e| e.to_string())?)?;
-            let script = std::fs::read_to_string(&args[3]).map_err(|e| e.to_string())?;
-            let out = pine::run(&script, &bars, "CSV", infer(&bars), true)?;
-            if out.curve.is_empty() {
-                return Err("Supply a strategy script".into());
-            }
-            println!(
-                "{} trades, {:?}",
-                out.trades.len(),
-                analysis::metrics(&out.curve, 525600. / infer(&bars) as f64)
-            );
-            return Ok(());
-        }
-        None => {}
-        _ => return Err("Use --verify, --quotes or --backtest data.csv strategy.pine".into()),
+        return Ok(());
     }
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -161,6 +101,7 @@ struct App {
     text: String,
     panel: Panel,
     replay: Option<usize>,
+    hold_seek: bool,
     speed: f32,
     playing: bool,
     last_step: Instant,
@@ -177,6 +118,7 @@ struct App {
     filter: String,
     level: f64,
     quantity: f64,
+    order: orders::Editor,
     query: String,
     search: bool,
 }
@@ -189,6 +131,25 @@ impl App {
         );
         for family in fonts.families.values_mut() {
             family.push("studies".into());
+        }
+        #[cfg(target_os = "linux")]
+        for path in [
+            "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
+            "/usr/share/fonts/truetype/cantarell/Cantarell-Regular.ttf",
+            "/usr/share/fonts/opentype/cantarell/Cantarell-Regular.otf",
+            "/usr/share/fonts/cantarell/Cantarell-Regular.otf",
+        ] {
+            if let Ok(data) = std::fs::read(path) {
+                fonts
+                    .font_data
+                    .insert("desktop".into(), FontData::from_owned(data).into());
+                fonts
+                    .families
+                    .get_mut(&FontFamily::Proportional)
+                    .unwrap()
+                    .insert(0, "desktop".into());
+                break;
+            }
         }
         ctx.set_fonts(fonts);
         let db = Store::new();
@@ -231,6 +192,7 @@ impl App {
             text: "Note".into(),
             panel: Panel::Chart,
             replay: None,
+            hold_seek: false,
             speed: 2.,
             playing: false,
             last_step: Instant::now(),
@@ -247,6 +209,7 @@ impl App {
             filter: String::new(),
             level: 0.,
             quantity: 0.01,
+            order: Default::default(),
             query: String::new(),
             search: false,
         };
@@ -254,6 +217,7 @@ impl App {
         app
     }
     fn connect(&mut self) {
+        self.order = Default::default();
         self.scanner = Default::default();
         self.lab = None;
         self.feed = None;
@@ -462,10 +426,16 @@ impl App {
             return;
         }
         self.feed = None;
-        self.replay = Some(n.clamp(1, self.bars.len()));
+        let n = n.clamp(1, self.bars.len());
+        if self.replay.is_none_or(|prev| prev > n) {
+            self.order = Default::default();
+            self.notice.clear();
+        }
+        self.replay = Some(n);
         self.status = "Replay".into();
         self.last_step = Instant::now();
         self.invalidate();
+        self.match_replay(n);
         self.cross = None;
         for v in &mut self.view {
             v.offset = 0.;
@@ -475,7 +445,14 @@ impl App {
         if self.replay.is_some() {
             self.connect()
         } else {
-            self.seek(self.bars.len() * 2 / 3)
+            let start = self
+                .w
+                .books
+                .get(&format!("Replay / {}", self.w.key()))
+                .and_then(|a| a.checkpoint())
+                .map(|time| self.bars.partition_point(|b| b.t <= time).max(1))
+                .unwrap_or(self.bars.len() * 2 / 3);
+            self.seek(start)
         }
     }
     fn switch(&mut self, s: String) {
@@ -513,6 +490,16 @@ impl App {
             } else {
                 self.undo()
             }
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Comma)) {
+            self.panel = Panel::Settings;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::P)) {
+            self.panel = if self.panel == Panel::Paper {
+                Panel::Chart
+            } else {
+                Panel::Paper
+            };
         }
         if ctx.input(|i| i.key_pressed(Key::R)) {
             self.replay_toggle()
@@ -559,6 +546,22 @@ impl App {
                 profile: self.w.profile,
                 script: if selected && self.w.style != Style::Renko {
                     self.result.as_ref()
+                } else {
+                    None
+                },
+                account: if self.replay.is_some()
+                    || matches!(self.panel, Panel::Paper | Panel::Journal)
+                {
+                    let mode = if self.replay.is_some() {
+                        "Replay"
+                    } else {
+                        "Paper"
+                    };
+                    self.w.books.get(&format!("{mode} / {key}")).filter(|a| {
+                        a.checkpoint()
+                            .zip(self.visible().last())
+                            .is_some_and(|(stamp, bar)| stamp <= bar.t)
+                    })
                 } else {
                     None
                 },
@@ -625,6 +628,14 @@ impl eframe::App for App {
         }
         let t = Theme::new(dark, self.w.contrast);
         t.apply(ctx);
+        if ctx.input(|i| {
+            i.pointer.primary_pressed()
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, Event::Key { pressed: true, .. }))
+        }) {
+            self.hold_seek = false;
+        }
         self.events(ctx);
         if self.watch_script {
             ctx.request_repaint_after(Duration::from_secs(1));

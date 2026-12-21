@@ -9,6 +9,8 @@ This is a pre-release of the Rust desktop application. The first stable release 
 - Session depth by rank, order book, tape, minute footprint table and cumulative trade delta on the Binance spot stream. Complete snapshots replace stale depth. Candle-only feeds do not supply these features.
 - Eight Rust studies and a local Pine editor with 27 indicator and three strategy examples. The executable verification suite runs all 30 through the pinned OpenBar engine and also checks a small v5 script.
 - Paper accounts, manual journal, strategy results, replay and local price-crossing alerts.
+- Replay limit orders, stops and paired exits, a position exposure cap, fill-ledger checks, execution markers and JSON backtest output.
+- GNOME-inspired Linux colors, adaptive navigation and keyboard shortcuts. The renderer is egui and wgpu across platforms.
 
 ## Limitations and next milestones
 
@@ -17,5 +19,6 @@ This is a pre-release of the Rust desktop application. The first stable release 
 - Local alerts require the active Binance spot connection. Native background notifications, custom sounds and scripted alerts remain open. Snapshot providers refresh periodically. Depth history is in memory apart from saved fill snapshots. Historical order book reconstruction is not available.
 - Data imports support CSV. Exchange calendars, contract rolls, live CME integration, Parquet datasets, secure credential-manager setup, test coverage for authenticated providers, and Bybit derivatives remain open. Daily FX references have no exchange volume.
 - Backtest statistics use a 24/7 annualization convention. Journal review navigates to a loaded bar. Captured fill snapshots open in a separate window. Full session restoration, screenshots, arbitrary parameter optimization and portfolio-wide risk dashboards remain open.
+- Replay supports one working order per account and assumes full fills. It has no queue model, partial fills, shorting, margin, contract multipliers, tick rules or broker reconciliation. Replaying a changed dataset with the same identifier can affect pending orders.
 - The software has no live order submission. The first venue decision is deferred until simulation, reconciliation, broker sandbox and risk tests are designed and passed.
 - Remaining release work includes signed packages, assistive technology audits, native macOS menus, Windows and macOS interactive checks and benchmark validation. Performance goals are targets, not measured claims.

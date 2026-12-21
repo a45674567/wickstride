@@ -30,7 +30,10 @@ fn choice(ui: &mut Ui, label: &str, on: bool) -> bool {
 }
 impl App {
     pub fn toolbar(&mut self, ctx: &Context, t: Theme) {
-        ctx.send_viewport_cmd(ViewportCommand::Title(self.w.symbol.clone()));
+        ctx.send_viewport_cmd(ViewportCommand::Title(format!(
+            "{} — Wickstride",
+            self.w.symbol
+        )));
         TopBottomPanel::top("toolbar")
             .frame(
                 Frame::NONE
@@ -38,6 +41,7 @@ impl App {
                     .inner_margin(Margin::symmetric(12, 8)),
             )
             .show(ctx, |ui| {
+                let compact = ui.available_width() < 1060.;
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button(
@@ -51,7 +55,7 @@ impl App {
                         self.search = true;
                         self.query.clear()
                     }
-                    if let Some(bar) = self.visible().last() {
+                    if !compact && let Some(bar) = self.visible().last() {
                         ui.label(RichText::new(price(bar.c)).monospace().size(15.).strong());
                     }
                     ui.separator();
@@ -171,10 +175,12 @@ impl App {
                     {
                         self.replay_toggle()
                     }
-                    if ui.selectable_label(self.w.sidebar, "Watchlist").clicked() {
+                    if ctx.screen_rect().width() > 780.
+                        && ui.selectable_label(self.w.sidebar, "Watchlist").clicked()
+                    {
                         self.w.sidebar = !self.w.sidebar;
                     }
-                    group(ui, "Workspace", |ui| {
+                    group(ui, if compact { "Menu" } else { "Workspace" }, |ui| {
                         for (p, s) in PANELS {
                             if choice(ui, s, self.panel == p) {
                                 self.panel = p
@@ -188,26 +194,61 @@ impl App {
                 });
                 ui.add_space(2.);
                 ui.horizontal_wrapped(|ui| {
-                    for (p, s) in PANELS.iter().take(9) {
-                        if ui.selectable_label(self.panel == *p, *s).clicked() {
-                            self.panel = if self.panel == *p { Panel::Chart } else { *p }
+                    let views = if compact { &PANELS[..0] } else { &PANELS[..9] };
+                    if compact {
+                        let label = PANELS.iter().find(|p| p.0 == self.panel).unwrap().1;
+                        group(ui, format!("{label}  ▾"), |ui| {
+                            for (p, s) in PANELS {
+                                if choice(ui, s, self.panel == p) {
+                                    self.panel = p;
+                                }
+                            }
+                        });
+                        if ui
+                            .selectable_label(self.panel == Panel::Paper, "Paper trading")
+                            .clicked()
+                        {
+                            self.panel = if self.panel == Panel::Paper {
+                                Panel::Chart
+                            } else {
+                                Panel::Paper
+                            }
                         }
                     }
-                    ui.separator();
-                    if ui
-                        .button(
-                            RichText::new(format!("{:?}   ·   {}", self.w.venue, self.status))
-                                .color(if self.status == "Streaming" {
-                                    t.up
-                                } else {
-                                    t.amber
-                                }),
-                        )
-                        .on_hover_text("Choose a data source")
-                        .clicked()
-                    {
-                        self.panel = Panel::Data
+                    for (i, (p, s)) in views.iter().enumerate() {
+                        if i == 4 || i == 7 {
+                            ui.separator();
+                        }
+                        let selected = self.panel == *p;
+                        let label = if selected {
+                            RichText::new(*s).strong().color(t.accent)
+                        } else {
+                            RichText::new(*s)
+                        };
+                        if ui.selectable_label(selected, label).clicked() {
+                            self.panel = if selected { Panel::Chart } else { *p }
+                        }
                     }
+                    let status = format!("{:?}   ·   {}", self.w.venue, self.status);
+                    let text = RichText::new(&status).color(if self.status == "Streaming" {
+                        t.up
+                    } else {
+                        t.muted
+                    });
+                    let width = (ui.available_size_before_wrap().x - 1.).max(100.);
+                    ui.allocate_ui_with_layout(
+                        vec2(width, 32.),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            if ui
+                                .add(Button::new(text).frame(false).truncate())
+                                .on_hover_text(format!("{status}\nChoose a data source"))
+                                .clicked()
+                            {
+                                self.panel = Panel::Data
+                            }
+                        },
+                    );
                 });
                 if let Some(mut n) = self.replay {
                     ui.horizontal_wrapped(|ui| {
@@ -230,7 +271,7 @@ impl App {
                                 .speed(0.25)
                                 .suffix(" bars/s"),
                         );
-                        if Some(n) != self.replay {
+                        if !self.hold_seek && Some(n) != self.replay {
                             self.seek(n)
                         }
                         if ui.button("Exit replay").clicked() {
@@ -285,7 +326,7 @@ impl App {
         SidePanel::right("watch")
             .default_width(282.)
             .width_range(245.0..=460.)
-            .frame(Frame::NONE.fill(t.panel).inner_margin(14))
+            .frame(Frame::NONE.fill(t.panel).inner_margin(16))
             .show(ctx, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -300,7 +341,7 @@ impl App {
                     ui.add_space(6.);
                     ui.add(
                         TextEdit::singleline(&mut self.filter)
-                            .hint_text("Filter symbols")
+                            .hint_text("Search watchlist")
                             .desired_width(f32::INFINITY),
                     );
                     ui.add_space(4.);
@@ -327,7 +368,15 @@ impl App {
                             ui.allocate_exact_size(vec2(ui.available_width(), 39.), Sense::click());
                         let p = ui.painter();
                         let active = s == self.w.symbol;
-                        if active || resp.hovered() {
+                        resp.widget_info(|| {
+                            WidgetInfo::selected(
+                                WidgetType::SelectableLabel,
+                                true,
+                                active,
+                                s.clone(),
+                            )
+                        });
+                        if active || resp.hovered() || resp.has_focus() {
                             p.rect_filled(
                                 r,
                                 7,
@@ -489,12 +538,17 @@ impl App {
                                 "Redo"
                             });
                             let (r, resp) = ui.allocate_exact_size(vec2(35., 29.), Sense::click());
-                            resp.widget_info(|| {
-                                WidgetInfo::labeled(WidgetType::Button, true, name)
-                            });
                             let p = ui.painter();
                             let active = self.tool == i;
-                            if active || resp.hovered() {
+                            resp.widget_info(|| {
+                                WidgetInfo::selected(
+                                    WidgetType::SelectableLabel,
+                                    true,
+                                    active,
+                                    name,
+                                )
+                            });
+                            if active || resp.hovered() || resp.has_focus() {
                                 p.rect_filled(
                                     r,
                                     7,
@@ -700,7 +754,7 @@ impl App {
 impl App {
     pub fn bottom(&mut self, ctx: &Context, t: Theme) {
         TopBottomPanel::bottom("desk")
-            .default_height(260.)
+            .default_height(304.)
             .height_range(120.0..=(ctx.screen_rect().height() * 0.62).max(125.))
             .resizable(true)
             .frame(
@@ -867,6 +921,7 @@ impl App {
         ui.label(
             "Drag to pan. Scroll to zoom. Double-click to reset. Right-click to create an alert.",
         );
+        ui.label("Ctrl / Cmd ,   Settings      Ctrl / Cmd P   Paper trading");
         ui.label("Ctrl / Cmd K   Search      Ctrl / Cmd Z   Undo      R   Replay      Space   Play or pause      ← / →   Step");
         ui.separator();
         ui.label("Workspace file   ·   Excludes account history, API keys and market data");
@@ -1040,135 +1095,6 @@ impl App {
         });
         if let Some(n) = seek {
             self.seek(n)
-        }
-    }
-    fn paper(&mut self, ui: &mut Ui, t: Theme) {
-        let Some(bar) = self.visible().last().copied() else {
-            ui.label("Load a chart first.");
-            return;
-        };
-        let id = self.w.key();
-        let mode = if self.replay.is_some() {
-            "Replay"
-        } else {
-            "Paper"
-        };
-        let key = format!("{mode} / {id}");
-        let mut capture = None;
-        let mut restore = None;
-        let account = self.w.books.entry(key.clone()).or_default();
-        if account.fills.last().is_some_and(|f| f.t > bar.t) {
-            ui.label("This account has later fills. Advance replay to the last fill to see its balance and journal.");
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{mode}  ·  {}", self.w.symbol));
-            ui.label(format!(
-                "Cash  {:.2}     Equity  {:.2}     Units  {}     Average  {:.4}",
-                account.cash,
-                account.mark(bar.c),
-                account.qty,
-                account.basis
-            ));
-        });
-        if self.panel == Panel::Paper {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Quantity");
-                ui.add(
-                    DragValue::new(&mut self.quantity)
-                        .speed(0.001)
-                        .range(0.00000001..=1e8),
-                );
-                ui.label("Fee (bps)");
-                ui.add(DragValue::new(&mut self.w.fee).range(0..=1000));
-                ui.label("Slippage (bps)");
-                ui.add(DragValue::new(&mut self.w.slippage).range(0..=1000));
-                for (label, qty) in [("Paper buy", self.quantity), ("Paper sell", -self.quantity)] {
-                    if ui.button(label).clicked() {
-                        self.notice =
-                            match account.fill(&id, bar.t, bar.c, qty, self.w.fee, self.w.slippage)
-                            {
-                                Ok(()) => {
-                                    capture = Some(account.fills.len() - 1);
-                                    format!(
-                                        "Simulated fill at {:.5}",
-                                        account.fills.last().unwrap().price
-                                    )
-                                }
-                                Err(e) => e,
-                            }
-                    }
-                }
-            });
-            ui.colored_label(t.muted,"Simulation only. Fills use the latest visible close and configured costs. Each market and replay has a separate 10,000-unit account.");
-        }
-        if account.fills.is_empty() {
-            ui.label("Your simulated fills will appear here.");
-            return;
-        }
-        let mut seek = None;
-        for (index, f) in account.fills.iter_mut().enumerate().rev() {
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(when(f.t, "%d %b %Y %H:%M"));
-                ui.colored_label(
-                    t.direction(f.qty.is_sign_positive()),
-                    format!("{} @ {:.5}", f.qty, f.price),
-                );
-                ui.monospace(format!("P&L {:+.2}    Fee {:.4}", f.pnl, f.fee));
-                if ui.button("Snapshot").clicked() {
-                    restore = Some(index)
-                }
-                if ui.button("Replay").clicked() {
-                    seek = Some(f.t)
-                }
-            });
-            if self.panel == Panel::Journal {
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut f.tag)
-                            .desired_width(100.)
-                            .hint_text("Tag"),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut f.note)
-                            .desired_width(420.)
-                            .hint_text("Trade notes"),
-                    );
-                });
-            }
-        }
-        if let Some(index) = capture {
-            let saved = self.snapshot();
-            if let Some(db) = &self.db
-                && let Err(e) = db.put(&format!("snapshot/{key}/{index}"), &saved)
-            {
-                self.notice = e
-            }
-            self.save_workspace();
-        }
-        if let Some(index) = restore {
-            if let Some(record) = self
-                .db
-                .as_ref()
-                .and_then(|db| db.get(&format!("snapshot/{key}/{index}")))
-            {
-                self.review = Some(journal::Review {
-                    record,
-                    view: Default::default(),
-                });
-            } else {
-                self.notice = "Snapshot unavailable for this fill".into()
-            }
-        }
-        if let Some(stamp) = seek {
-            let n = self.bars.partition_point(|b| b.t <= stamp);
-            if n > 0 && self.bars[n - 1].t == stamp {
-                self.seek(n);
-                self.panel = Panel::Chart
-            } else {
-                self.notice = "This bar is outside the loaded history".into()
-            }
         }
     }
     fn alerts(&mut self, ui: &mut Ui, t: Theme) {

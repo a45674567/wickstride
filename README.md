@@ -15,8 +15,21 @@ Download the archive for your platform from [Releases](https://github.com/a45674
 3. Press Ctrl or Cmd K to find a symbol or command. Use a venue-specific ticker. Switching from a CSV via search opens Demo. Right-click a watchlist item to remove it.
 4. Press R for replay. Step with left and right arrows or use Space to play and pause. The slider counts source bars. Each interval is reconstructed from the visible prefix. Returning to the feed reconnects.
 5. Choose Pine editor and Run on chart. Select Strategy tester for equity, trades and drawdown. Use any of the three strat_ scripts to test. Script code is local. The Go compatibility worker runs separately with a timeout. Use trusted scripts only. The worker is not a security sandbox.
-6. Select Paper trading to simulate a long-only market fill at the visible close with adjustable slippage and fees. Journal records notes and tags per fill. Replay and paper balances are separate per data source and symbol. Snapshot opens a separate window with up to 2,000 recorded chart bars, annotations, available Pine output and the most recent depth snapshot. Account values use quote units, with no leverage, lot sizing or contract multipliers.
+6. Select Paper trading or press Ctrl or Cmd P to simulate long-only orders with adjustable slippage and fees. Journal records notes and tags per fill. Replay and paper balances are separate per data source and symbol. Snapshot opens a separate window with up to 2,000 recorded chart bars, annotations, available Pine output and the most recent depth snapshot. Account values use quote units, with no leverage, lot sizing or contract multipliers.
 7. Open Workspace → Settings to change zoom, contrast and appearance or export a workspace. Local SQLite data includes notes, scripts and trade history. Exported JSON includes notes and script text. Inspect it before sharing.
+
+## Replay orders
+
+Press **R** to start replay, open **Paper trading**, and use **Paper Buy** to open a position. Select **Paired Exits**, choose **All** or enter a quantity, and adjust the stop and target. Place the exits and press Space to play. The chart pauses at the first fill. **B** and **S** show buys and sells on time-based charts. The journal records the fill price and a snapshot ending at the fill bar.
+
+![Paired exit levels in replay](docs/replay.png)
+
+- Market orders fill at the visible source close with slippage. Limit, stop and paired exits work in replay only. They start on the next source bar, even when the chart shows aggregated candles. Each account can have one working order. Cancel it to submit a different one.
+- A limit fills at its level or better. A stop becomes a market order and can fill beyond the trigger after a gap. An opening gap takes priority. If both exits are touched later in a single bar, the stop wins. The other leg is cancelled. Fills assume sufficient liquidity.
+- The exposure cap limits position value as a percentage of post-fill equity on buys. Each working order keeps its original costs and cap. A gap can cause rejection at execution. Sells cannot exceed the position. Reconciliation rebuilds cash, units, average cost and realized profit from fills.
+- Replay resumes at the most recent account event or working order checkpoint if present. Rewinding hides later balances and orders. A working order stays paused when replay is closed. Use distinct filenames for unrelated CSV datasets because the filename stem identifies their account.
+
+On Linux the header and panel navigation adapt to window width. Ctrl or Cmd comma opens Settings for light, dark, high contrast and zoom options. Wickstride uses egui across platforms. The [project design skill](.claude/skills/wickstride-design/SKILL.md) records the GNOME, macOS and CLI conventions.
 
 ## Research tools
 
@@ -49,6 +62,17 @@ timestamp,open,high,low,close,volume
 1735689600000,100,102,99,101,1500
 1735689660000,101,103,100,102,1700
 ```
+
+## Command line
+
+Run `wickstride --help` for the command list or `wickstride --version` for the build version. On macOS the executable is inside `Wickstride.app/Contents/MacOS`. From the repository after a debug build, try
+
+```sh
+target/debug/wickstride --backtest data.csv indicators/strat_ma_cross.pine
+target/debug/wickstride --backtest --json -o result.json - indicators/strat_ma_cross.pine < data.csv
+```
+
+JSON includes bar count, interval, metrics, trade records, equity and warnings. Use `-` to read either input from stdin. Output defaults to stdout. The equivalent long option `--output=FILE` creates a new file and refuses to replace an existing file. Use `--` before operands with leading dashes.
 
 ## Build
 

@@ -20,7 +20,34 @@ impl Theme {
             let b = if dark { d } else { l }.to_be_bytes();
             C::from_rgb(b[1], b[2], b[3])
         };
+        #[cfg(not(target_os = "linux"))]
         let text = pair(0x162338, 0xf3f6ff);
+        #[cfg(target_os = "linux")]
+        {
+            let text = pair(0x202020, 0xfafafa);
+            Self {
+                bg: pair(0xffffff, 0x1e1e1e),
+                panel: pair(0xf6f5f4, 0x303030),
+                raised: pair(0xe4e3e2, 0x444444),
+                text,
+                muted: if contrast {
+                    text
+                } else {
+                    pair(0x565656, 0xc5c5c5)
+                },
+                grid: if contrast {
+                    pair(0x848484, 0x808080)
+                } else {
+                    pair(0xe5e5e5, 0x353535)
+                },
+                up: pair(0x097242, 0x57e389),
+                down: pair(0xb01b32, 0xff808a),
+                accent: pair(0x1a5fb4, 0x99c1f1),
+                amber: pair(0x8b4a00, 0xffbe6f),
+                violet: pair(0x813d9c, 0xdc8add),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
         Self {
             bg: pair(0xffffff, 0x10141c),
             panel: pair(0xf5f7fb, 0x161b25),
@@ -53,6 +80,16 @@ impl Theme {
                 .insert(TextStyle::Body, FontId::proportional(13.));
             s.text_styles
                 .insert(TextStyle::Button, FontId::proportional(13.));
+            if cfg!(target_os = "linux") {
+                s.spacing.interact_size = vec2(32., 32.);
+                s.spacing.item_spacing = vec2(8., 6.);
+                s.spacing.button_padding = vec2(10., 6.);
+                s.animation_time = 0.15;
+                s.text_styles
+                    .insert(TextStyle::Body, FontId::proportional(14.));
+                s.text_styles
+                    .insert(TextStyle::Button, FontId::proportional(14.));
+            }
             let v = &mut s.visuals;
             v.panel_fill = self.panel;
             v.window_fill = self.panel;
@@ -69,12 +106,18 @@ impl Theme {
                 &mut v.widgets.hovered,
                 &mut v.widgets.open,
             ] {
-                w.corner_radius = CornerRadius::same(7);
-                w.bg_stroke = Stroke::NONE;
+                w.corner_radius = CornerRadius::same(8);
+                w.bg_stroke = if self.muted == self.text {
+                    Stroke::new(1.5_f32, self.text)
+                } else {
+                    Stroke::NONE
+                };
                 w.fg_stroke = Stroke::new(1.4_f32, self.text);
                 w.weak_bg_fill = self.raised;
                 w.bg_fill = self.raised;
             }
+            v.widgets.active.bg_stroke = Stroke::new(2_f32, self.accent);
+            v.widgets.active.weak_bg_fill = self.accent.gamma_multiply(0.36);
             v.widgets.hovered.weak_bg_fill = self.accent.gamma_multiply(0.24);
             v.widgets.inactive.fg_stroke = Stroke::new(1.3_f32, self.muted);
         });

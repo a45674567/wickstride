@@ -32,6 +32,7 @@ pub struct Workspace {
     pub books: BTreeMap<String, Account>,
     pub fee: u32,
     pub slippage: u32,
+    pub max_exposure: u32,
     pub script: String,
     pub source: String,
     pub scale: f32,
@@ -62,6 +63,7 @@ impl Default for Workspace {
             books: BTreeMap::new(),
             fee: 10,
             slippage: 2,
+            max_exposure: 100,
             script: "strat_ma_cross".into(),
             source: engine::pine::SCRIPTS
                 .iter()
@@ -80,6 +82,9 @@ impl Workspace {
     }
     pub fn validate(&self) -> bool {
         self.layout < 42
+            && (1..=100).contains(&self.max_exposure)
+            && self.fee <= 1000
+            && self.slippage <= 1000
             && self.intervals.iter().all(|m| (1..=43200).contains(m))
             && self
                 .drawings

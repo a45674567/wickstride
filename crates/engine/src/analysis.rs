@@ -200,7 +200,7 @@ pub fn series(b: &[Bar], key: &str) -> Vec<Vec<f64>> {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Serialize)]
 pub struct Metrics {
     pub net: f64,
     pub drawdown: f64,

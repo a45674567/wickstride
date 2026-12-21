@@ -49,6 +49,7 @@ pub struct Chart<'a> {
     pub active: bool,
     pub single: bool,
     pub cross: Option<i64>,
+    pub account: Option<&'a engine::paper::Account>,
     pub alert: Option<f64>,
 }
 pub struct Reply {
@@ -486,6 +487,62 @@ impl Chart<'_> {
                     (start..end).map(|j| pos2(x(j as i32), sy(v[j - base]))),
                     colors[(n + 1) % 3],
                 )
+            }
+        }
+        if let Some(book) = self.account.filter(|_| self.style != Style::Renko) {
+            if let Some(order) = &book.pending {
+                for (name, level) in crate::orders::levels(order.ticket.kind) {
+                    if !(lo..=hi).contains(&level) {
+                        continue;
+                    }
+                    let color = if name == "Stop" { t.amber } else { t.accent };
+                    let py = y(level);
+                    q.extend(Shape::dashed_line(
+                        &[pos2(plot.left(), py), pos2(plot.right(), py)],
+                        Stroke::new(1.5_f32, color),
+                        6.,
+                        4.,
+                    ));
+                    if !narrow {
+                        let content = format!("{name}  {}", price(level));
+                        let pos = pos2(plot.left() + 5., py);
+                        let galley = q.layout_no_wrap(content, FontId::monospace(12.), t.bg);
+                        let rect = Rect::from_min_size(
+                            pos - vec2(0., galley.size().y / 2.),
+                            galley.size(),
+                        );
+                        q.rect_filled(rect.expand(4.), 4, color);
+                        q.galley(rect.min, galley, t.bg);
+                    }
+                }
+            }
+            let first = book.fills.partition_point(|f| f.t < win[0].t);
+            for f in &book.fills[first..] {
+                let i = time_index(f.t);
+                if i >= end {
+                    break;
+                }
+                let buy = f.qty.is_sign_positive();
+                let color = t.direction(buy);
+                let anchor = pos2(x(i as i32), y(if buy { bars[i].l } else { bars[i].h }));
+                let center = anchor + vec2(0., if buy { 13. } else { -13. });
+                q.circle_filled(center, 9., t.bg);
+                q.circle_stroke(center, 8., Stroke::new(1.5_f32, color));
+                text(
+                    q,
+                    center,
+                    Align2::CENTER_CENTER,
+                    if buy { "B" } else { "S" },
+                    color,
+                );
+                if hover.is_some_and(|pos| pos.distance(center) < 10.) {
+                    response.clone().on_hover_text(format!(
+                        "Paper {}  {} @ {:.5}",
+                        f.kind.label(),
+                        f.qty,
+                        f.price.round_dp(5)
+                    ));
+                }
             }
         }
         if let Some(a) = self.alert {
