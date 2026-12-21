@@ -26,6 +26,15 @@ struct Snapshot: Decodable, Sendable {
     let version, minutes: Int
     let symbol, source: String
     let bars: [Candle]
+    let status: String?
+
+    static func decode(_ bytes: Data, for request: Request, streaming: Bool) throws -> Snapshot {
+        let result = try JSONDecoder().decode(Snapshot.self, from: bytes)
+        guard result.version == 1, result.symbol == request.symbol, result.source == request.source,
+              result.minutes == request.minutes, streaming ? result.status?.isEmpty == false : !result.bars.isEmpty
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return result
+    }
 }
 
 enum Engine {
@@ -48,10 +57,50 @@ enum Engine {
             let message = String(decoding: bytes.prefix(512), as: UTF8.self)
             throw NSError(domain: "Wickstride", code: 1, userInfo: [NSLocalizedDescriptionKey: message.isEmpty ? "Chart request failed." : message])
         }
-        let result = try JSONDecoder().decode(Snapshot.self, from: bytes)
-        guard result.version == 1, result.symbol == request.symbol, result.source == request.source,
-              result.minutes == request.minutes, !result.bars.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-        return result.bars
+        return try Snapshot.decode(bytes, for: request, streaming: false).bars
+    }
+}
+
+// Start and cancel on the UI thread. Only the reader touches the pipe.
+final class LiveSession: @unchecked Sendable {
+    private let request: Request
+    private let process = Engine.process()
+    private let output = Pipe()
+
+    init(_ request: Request) throws {
+        self.request = request
+        process.arguments = ["--chart-stream", "--", request.source, request.symbol, String(request.minutes)]
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+    }
+
+    func stop() {
+        if process.isRunning { process.terminate() }
+    }
+
+    func readFrames(_ accept: (Snapshot) -> Void) throws {
+        defer { stop() }
+        let reader = output.fileHandleForReading
+        var pending = Data()
+        while true {
+            let chunk = autoreleasepool { reader.availableData }
+            if chunk.isEmpty { break }
+            pending.append(chunk)
+            while let newline = pending.firstIndex(of: 10) {
+                let line = pending[..<newline]
+                pending.removeSubrange(...newline)
+                if line.starts(with: "wickstride: ".utf8) {
+                    throw NSError(domain: "Wickstride", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: String(decoding: line.prefix(512), as: UTF8.self)])
+                }
+                try autoreleasepool {
+                    accept(try Snapshot.decode(line, for: request, streaming: true))
+                }
+            }
+        }
+        process.waitUntilExit()
+        guard pending.isEmpty, process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
     }
 }
 
@@ -143,6 +192,8 @@ struct Markets: View {
     @State private var bars: [Candle] = []
     @State private var errorText = ""
     @State private var busy = false
+    @State private var session: LiveSession?
+    @State private var feedStatus = ""
     @State private var end = 0
     @State private var hovered: Int?
     @State private var playing = false
@@ -158,15 +209,58 @@ struct Markets: View {
         return slice.last
     }
 
+    private func stopLive() {
+        let current = session
+        session = nil
+        current?.stop()
+        feedStatus = ""
+    }
+    @MainActor private func startLive() {
+        guard !busy, session == nil, request.source == "Binance" else { return }
+        playing = false
+        end = bars.count
+        hovered = nil
+        errorText = ""
+        do {
+            let current = try LiveSession(request)
+            session = current
+            feedStatus = "Connecting…"
+            DispatchQueue.global(qos: .userInitiated).async {
+                var message = "Stream ended."
+                do {
+                    try current.readFrames { frame in
+                        DispatchQueue.main.async {
+                            guard session === current else { return }
+                            feedStatus = frame.status ?? ""
+                            if !frame.bars.isEmpty {
+                                bars = frame.bars
+                                end = bars.count
+                            }
+                        }
+                    }
+                } catch { message = error.localizedDescription }
+                let failure = message
+                DispatchQueue.main.async {
+                    guard session === current else { return }
+                    stopLive()
+                    errorText = failure
+                }
+            }
+        } catch { errorText = error.localizedDescription }
+    }
+
     @MainActor private func load(_ next: Request) {
         guard !busy else { return }
+        let resume = session != nil && next.source == "Binance"
+        stopLive()
         request = next
-        busy = true
         playing = false
         errorText = ""
         bars = []
         hovered = nil
         end = 0
+        if resume { startLive(); return }
+        busy = true
         Task {
             do {
                 let rows = try await Task.detached { try Engine.read(next) }.value
@@ -186,6 +280,7 @@ struct Markets: View {
         load(Request(source:request.source,symbol:name,minutes:request.minutes))
     }
     private func step(_ n: Int) {
+        if n < bars.count { stopLive() }
         end = min(bars.count,max(1,n))
         hovered = nil
         if end == bars.count { playing = false }
@@ -198,6 +293,13 @@ struct Markets: View {
             })) {
                 ForEach(["Demo","Binance","Futures","Bybit","Kraken","Frankfurter","Alpaca","TwelveData"],id:\.self) { Text($0) }
             }.padding(.horizontal)
+            if request.source == "Binance" {
+                Toggle("Live prices", isOn: Binding(get: { session != nil }, set: { enabled in
+                    if enabled { startLive() } else { stopLive() }
+                }))
+                .toggleStyle(.switch).padding(.horizontal)
+                .help("Follow Binance spot candles. Rewinding stops live updates.")
+            }
             TextField("Find a ticker",text:$ticker).textFieldStyle(.roundedBorder).padding(.horizontal).onSubmit { choose(ticker) }
             List(selection:Binding<String?>(get:{request.symbol},set:{ if let s=$0 { choose(s) } })) {
                 Section("Watchlist") {
@@ -251,6 +353,10 @@ struct Markets: View {
         } detail: {
             VStack(alignment:.leading,spacing:16) {
                 controls
+                if session != nil {
+                    Label(feedStatus, systemImage: feedStatus == "Streaming" ? "wave.3.right" : "clock")
+                        .foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 if !errorText.isEmpty { Text(errorText).foregroundStyle(.red).textSelection(.enabled) }
                 if busy {
                     ProgressView("Loading \(request.symbol)…").frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -259,7 +365,9 @@ struct Markets: View {
                         Text(number(b.close)).font(.largeTitle.bold()).monospacedDigit()
                         Text(b.close >= b.open ? "▲ +"+number(b.close-b.open) : "▼ "+number(b.close-b.open)).foregroundStyle(b.close>=b.open ? Color.green : Color.red)
                         Spacer()
-                        Text(end < bars.count ? "Replay" : request.source=="Demo" ? "Simulated prices" : "Snapshot").foregroundStyle(.secondary)
+                        if session == nil {
+                            Text(end < bars.count ? "Replay" : request.source=="Demo" ? "Simulated prices" : "Snapshot").foregroundStyle(.secondary)
+                        }
                         Text(b.stamp+" UTC")
                     }
                     Text("O  \(number(b.open))     H  \(number(b.high))     L  \(number(b.low))     Vol  \(number(b.volume))     RSI 14  \(number(b.rsi))")
@@ -281,6 +389,8 @@ struct Markets: View {
             .keyboardShortcut("w",modifiers:[.command,.shift])
         }
         .onAppear { if bars.isEmpty { load(request) } }
+        .onDisappear { stopLive() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in stopLive() }
         .onReceive(Timer.publish(every:0.4,on:.main,in:.common).autoconnect()) { _ in
             if playing { step(end+1) }
         }
@@ -299,7 +409,17 @@ struct Terminal: App {
         if CommandLine.arguments.contains("--smoke-test") {
             let bars = try Engine.read(Request())
             guard bars.count==600, bars[19].ema != nil, bars[49].sma != nil, bars[14].rsi != nil else { exit(2) }
-            print("SwiftUI bridge verified")
+            let demo = try LiveSession(Request())
+            var sizes: [Int] = []
+            var last: Candle?
+            try demo.readFrames { frame in
+                guard frame.status == "Simulated prices" else { exit(2) }
+                sizes.append(frame.bars.count)
+                last = frame.bars.last
+            }
+            guard sizes == [599,599,600,600,600,600,600], last?.ema == bars.last?.ema,
+                  last?.close == bars.last?.close else { exit(2) }
+            print("SwiftUI snapshot and stream verified")
         } else { Terminal.main() }
     }
 }

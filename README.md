@@ -8,7 +8,7 @@ Native Rust desktop charts, order flow and local strategy research. Runs offline
 
 ## Start
 
-Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 6 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
+Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 7 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
 
 ### Native market views
 
@@ -16,9 +16,13 @@ Download the archive for your platform from [Releases](https://github.com/a45674
 - **Windows x64** — Open Wickstride.Native.exe for the Fluent interface. It includes .NET 10 and uses WPF's system Fluent theme. Use Ctrl K for symbols and Ctrl R to refresh. Keep wickstride.exe alongside it.
 - **Linux x64** — Launch wickstride for the full Rust workspace.
 
-The native views start offline in Demo. Select a provider to request a snapshot, choose a time interval, toggle Candles or Line, and choose EMA 20 or SMA 50. Hover to inspect prices, volume and RSI 14. Use the slider to rewind, Play to advance, and Latest to return to the end of the snapshot. Replay steps through aggregated candles. Refreshing or changing the interval requests a new snapshot and ends replay. Provider charges and limits may apply. Native watchlists are saved separately from the full workspace.
+The native views start offline in Demo. Select a provider to request a snapshot, choose a time interval, toggle Candles or Line, and choose EMA 20 or SMA 50. Hover to inspect prices, volume and RSI 14. Use the slider to rewind, Play to advance, and Latest to return to the end of the snapshot. Replay steps through aggregated candles. Refreshing or changing the interval ends replay. Provider charges and limits may apply. Native watchlists are saved separately from the full workspace.
 
-Choose **Full Workspace** to open the existing Rust desktop with its saved provider, layout and ticker. This opens a separate window and keeps the native snapshot independent. Use the full workspace for WebSocket streaming, multiple charts, Pine, order flow, comparisons, source-bar replay and paper trading. On Windows you can also start wickstride.exe directly.
+For keyless live prices, select **Binance** and turn on **Live prices** in the sidebar. **Streaming** appears after the first accepted WebSocket candle. The current bar and its indicators can change until it closes. If the connection drops, the view displays the connection status and retries with fresh history. The feed keeps up to 3,000 one-minute bars and uses up to 1,000 from each history request. Exchange availability varies by region.
+
+Changing Binance symbols or intervals and refreshing restart an active stream. Switching providers, turning off Live prices or rewinding stops it. **Latest** moves to the end of the frozen series. Enable **Live prices** again to return to the market. Other native sources use manual snapshots.
+
+Choose **Full Workspace** to open the existing Rust desktop with its saved provider, layout and ticker. This opens a separate window and keeps the native chart independent. Use the full workspace for multiple charts, Pine, order flow, comparisons, source-bar replay and paper trading. On Windows you can also start wickstride.exe directly.
 
 ### Full workspace
 
@@ -102,7 +106,11 @@ timestamp,open,high,low,close,volume
 
 ## Command line
 
-Run `wickstride --stream-check` to confirm the Binance WebSocket itself delivers candles, trades and depth. This check never uses the polling fallback. Run `wickstride --help` for the command list or `wickstride --version` for the build version. On macOS the Rust CLI is `Wickstride.app/Contents/MacOS/wickstride`. Run `wickstride --chart-data Demo BTCUSDT 5` to print the same versioned JSON snapshot read by the native views. From the repository after a debug build, try
+Run `wickstride --stream-check` to confirm the Binance WebSocket itself delivers candles, trades and depth. This check never uses the polling fallback. Run `wickstride --help` for the command list or `wickstride --version` for the build version. On macOS the Rust CLI is `Wickstride.app/Contents/MacOS/wickstride`. Run `wickstride --chart-data Demo BTCUSDT 5` to print the same versioned JSON snapshot read by the native views.
+
+Run `wickstride --chart-stream Binance BTCUSDT 5` for newline-delimited JSON. Each line carries the version, source, symbol, interval in minutes, status and complete chart series. An empty bars array means history is still unavailable. Replace the displayed series on each nonempty update. Timestamps are UTC milliseconds at bar open. Stop with Ctrl C. Substitute Demo for Binance to run a finite, simulated stream offline.
+
+From the repository after a debug build, try
 
 ```sh
 target/debug/wickstride --backtest data.csv indicators/strat_ma_cross.pine

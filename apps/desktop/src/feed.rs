@@ -304,7 +304,7 @@ pub async fn snapshot(c: &reqwest::Client, tx: &Tx, s: &str) -> Result<()> {
     }
     Ok(())
 }
-fn stream_url(symbol: &str, watch: Option<&[String]>) -> Result<String> {
+pub fn stream_url(symbol: &str, watch: Option<&[String]>) -> Result<String> {
     fn valid(s: &str) -> bool {
         !s.is_empty() && s.len() <= 32 && s.bytes().all(|x| x.is_ascii_alphanumeric() || x == b'_')
     }

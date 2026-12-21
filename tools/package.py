@@ -55,7 +55,7 @@ if __name__ == "__main__":
         with (contents / "Info.plist").open("wb") as f:
             plistlib.dump(dict(CFBundleName="Wickstride", CFBundleExecutable="WickstrideNative", LSMinimumSystemVersion="14.0",
                                CFBundleIdentifier="org.wickstride.desktop",
-                               CFBundlePackageType="APPL", CFBundleVersion="6",
+                               CFBundlePackageType="APPL", CFBundleVersion="7",
                                CFBundleShortVersionString="0.1.0", NSHighResolutionCapable=True), f)
         run("codesign","--force","--sign","-",mac / "wickstride")
         run("codesign", "--force", "--deep", "--sign", "-", contents.parent)

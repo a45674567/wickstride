@@ -9,6 +9,7 @@ use std::{
 const HELP: &str = "Usage: wickstride [OPTION]
        wickstride --backtest [--json] [-o FILE] [--] DATA.csv STRATEGY.pine
        wickstride --chart-data SOURCE SYMBOL MINUTES
+       wickstride --chart-stream SOURCE SYMBOL MINUTES
        wickstride --compare [--json] [-o FILE] [--] BASE.csv PEER.csv [PEER.csv ...]
 
 Launch the desktop with no arguments.
@@ -21,6 +22,7 @@ Launch the desktop with no arguments.
       --json             include full series or backtest results as JSON
   -o, --output=FILE      write results to a new file (default stdout)
       --chart-data       emit a chart snapshot and indicators as JSON
+      --chart-stream     stream Binance spot or finite Demo updates as NDJSON
       --quotes           request recent BTCUSDT bars
       --snapshot-check   check public trades, depth and candles
       --stream-check     check Binance WebSocket connectivity
@@ -71,6 +73,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
                 | "--backtest"
                 | "--compare"
                 | "--chart-data"
+                | "--chart-stream"
                 | "--quotes"
                 | "--snapshot-check"
                 | "--stream-check"
@@ -95,9 +98,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
         {
             return Err("supply 2 to 4 CSVs with at most one input from stdin".into());
         }
-    } else if opts.command == "--chart-data" {
+    } else if matches!(opts.command.as_str(), "--chart-data" | "--chart-stream") {
         if opts.files.len() != 3 || opts.output.is_some() || opts.json {
-            return Err("supply SOURCE SYMBOL MINUTES for --chart-data".into());
+            return Err(format!("supply SOURCE SYMBOL MINUTES for {}", opts.command));
         }
     } else if opts.command.is_empty()
         || opts.json
@@ -201,7 +204,9 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
         ),
         "--backtest" => return backtest(opts),
         "--compare" => return compare_files(opts),
-        "--chart-data" => return chart_data(&opts.files).await,
+        "--chart-data" | "--chart-stream" => {
+            return chart_data(&opts.files, opts.command == "--chart-stream").await;
+        }
         "--verify" => return pine::verify(),
         "--snapshot-check" => {
             let (tx, rx) = std::sync::mpsc::sync_channel(512);
@@ -261,9 +266,9 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
     Ok(())
 }
 
-// One request per refresh. Native UIs read stdout via a pipe, without a server
+// Native UIs read stdout via a pipe, without a server
 // or shell. Replay uses only these causal, per-bar studies.
-async fn chart_data(args: &[PathBuf]) -> Result<(), String> {
+async fn chart_data(args: &[PathBuf], stream: bool) -> Result<(), String> {
     let venue = match args[0].to_str() {
         Some("Demo") => Venue::Demo,
         Some("Binance") => Venue::Binance,
@@ -284,8 +289,99 @@ async fn chart_data(args: &[PathBuf]) -> Result<(), String> {
         .and_then(|s| s.parse::<i64>().ok())
         .filter(|m| (venue.minutes()..=43200).contains(m))
         .ok_or("Interval outside source range")?;
-    let data = feed::history(&feed::client(), venue, &symbol).await?;
-    let candles = aggregate(&data, minutes);
+    if !stream {
+        let data = feed::history(&feed::client(), venue, &symbol).await?;
+        return write_report(
+            None,
+            chart_frame(venue, &symbol, minutes, &data, None).to_string(),
+        );
+    }
+    let mut chart = StreamChart::default();
+    let mut emit = |event| -> Result<(), String> {
+        if chart.update(event) {
+            let frame = chart_frame(venue, &symbol, minutes, &chart.data, Some(&chart.status));
+            write_report(None, frame.to_string())?;
+        }
+        Ok(())
+    };
+    match venue {
+        Venue::Demo => {
+            // The last six minutes exercise bar rollover and partial studies offline.
+            let mut data = feed::history(&feed::client(), venue, &symbol).await?;
+            let tail = data.split_off(data.len() - 6);
+            emit(Tick::History(data))?;
+            for bar in tail {
+                emit(Tick::Candle(bar))?;
+            }
+            Ok(())
+        }
+        Venue::Binance => {
+            feed::stream_url(&symbol, None)?;
+            let feed = feed::start(venue, symbol.clone(), None);
+            while let Ok(event) = feed.rx.recv() {
+                emit(event)?;
+            }
+            Err("Chart stream disconnected".into())
+        }
+        _ => Err("Chart streaming supports Binance spot and Demo".into()),
+    }
+}
+
+#[derive(Default)]
+struct StreamChart {
+    data: Vec<Bar>,
+    status: String,
+}
+
+impl StreamChart {
+    // Only publish "Streaming" with the first accepted candle. Every frame
+    // includes its full bounded series so the clients can replace it atomically.
+    fn update(&mut self, event: Tick) -> bool {
+        match event {
+            Tick::History(mut history) => {
+                if let (Some(old), Some(new)) = (self.data.last(), history.last_mut()) {
+                    if new.t < old.t {
+                        return false;
+                    }
+                    if new.t == old.t && new.v < old.v {
+                        *new = *old;
+                    }
+                }
+                self.data = history;
+                self.status = "Snapshot".into();
+            }
+            Tick::Candle(bar) => {
+                let Some(last) = self.data.last_mut() else {
+                    return false;
+                };
+                if bar.t < last.t || (bar.t == last.t && bar.v < last.v) {
+                    return false;
+                }
+                if bar.t == last.t {
+                    *last = bar;
+                } else {
+                    self.data.push(bar);
+                    if self.data.len() > 3000 {
+                        self.data.remove(0);
+                    }
+                }
+                self.status = "Streaming".into();
+            }
+            Tick::Status(status) if status != "Streaming" => self.status = status,
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn chart_frame(
+    venue: Venue,
+    symbol: &str,
+    minutes: i64,
+    data: &[Bar],
+    status: Option<&str>,
+) -> serde_json::Value {
+    let candles = aggregate(data, minutes);
     let closes = candles.iter().map(|b| b.c).collect::<Vec<_>>();
     let ema = analysis::ema(&closes, 20);
     let sma = analysis::sma(&closes, 50);
@@ -300,12 +396,49 @@ async fn chart_data(args: &[PathBuf]) -> Result<(), String> {
             })
         })
         .collect::<Vec<_>>();
-    write_report(None,serde_json::json!({"version":1,"symbol":symbol,"minutes":minutes,"source":venue,"bars":rows}).to_string())
+    let mut frame = serde_json::json!({"version":1,"symbol":symbol,"minutes":minutes,"source":venue,"bars":rows});
+    if let Some(status) = status {
+        frame["status"] = if venue == Venue::Demo {
+            "Simulated prices"
+        } else {
+            status
+        }
+        .into();
+    }
+    frame
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stream_reconnect_and_candle_order() {
+        let mut chart = StreamChart::default();
+        let mut data = engine::sample("ETHUSDT", 3001);
+        let next = data.pop().unwrap();
+        let last = *data.last().unwrap();
+        assert!(!chart.update(Tick::Candle(last)));
+        assert!(chart.update(Tick::History(data.clone())));
+        assert!(!chart.update(Tick::Status("Streaming".into())));
+        assert_eq!(chart.status, "Snapshot");
+        assert!(!chart.update(Tick::Candle(data[0])));
+        let current = Bar {
+            v: last.v + 10.,
+            ..last
+        };
+        assert!(chart.update(Tick::Candle(current)));
+        assert_eq!(chart.status, "Streaming");
+        assert!(!chart.update(Tick::Candle(last)));
+        assert!(chart.update(Tick::Status("Retrying".into())));
+        assert_eq!(chart.status, "Retrying");
+        assert!(chart.update(Tick::History(data.clone())));
+        assert_eq!(chart.data.last().unwrap().v, current.v);
+        assert!(chart.update(Tick::Candle(next)));
+        assert!(!chart.update(Tick::History(data)));
+        assert_eq!(chart.data.len(), 3000);
+        assert_eq!(chart.data.last().unwrap().t, next.t);
+    }
+
     fn options(s: &str) -> Result<Args, String> {
         parse(s.split_whitespace().map(OsString::from).collect())
     }

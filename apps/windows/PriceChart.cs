@@ -14,22 +14,27 @@ public sealed class PriceChart : FrameworkElement
     bool line;
     public Action<Candle>? Inspect { get; set; }
     public int Count => bars.Length;
-    public void Set(Candle[] data, int study, bool asLine)
+    public void Set(Candle[] data, int study, bool asLine, bool following = false)
     {
         bars = data;
         overlay = study;
         line = asLine;
-        hover = -1;
+        if (following && IsMouseOver && Count > 0)
+            InspectAt(Mouse.GetPosition(this).X);
+        else hover = -1;
         InvalidateVisual();
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (Count == 0) return;
-        int i = (int)(e.GetPosition(this).X * Count / Math.Max(1, ActualWidth - 106));
+        if (Count > 0) InspectAt(e.GetPosition(this).X);
+        InvalidateVisual();
+    }
+    void InspectAt(double x)
+    {
+        int i = (int)(x * Count / Math.Max(1, ActualWidth - 106));
         hover = Math.Clamp(i, 0, Count - 1);
         Inspect?.Invoke(bars[hover]);
-        InvalidateVisual();
     }
     protected override void OnMouseLeave(MouseEventArgs e)
     {

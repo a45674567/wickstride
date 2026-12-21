@@ -33,3 +33,48 @@ fn native_snapshot_has_causal_studies_and_no_sample_fallback() {
         assert!(!bad.status.success() && bad.stdout.is_empty());
     }
 }
+
+#[test]
+fn stream_frames_are_complete_causal_and_explicitly_simulated() {
+    let run = |source: &str, symbol: &str, interval: &str| {
+        Command::new(env!("CARGO_BIN_EXE_wickstride"))
+            .args(["--chart-stream", "--", source, symbol, interval])
+            .output()
+            .unwrap()
+    };
+    let demo = run("Demo", "ethusdt", "5");
+    assert!(demo.status.success());
+    let frames = std::str::from_utf8(&demo.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(frames.len(), 7);
+    let data = engine::sample("ETHUSDT", 3000);
+    for (i, frame) in frames.iter().enumerate() {
+        assert_eq!(frame["symbol"], "ETHUSDT");
+        assert_eq!(frame["source"], "Demo");
+        assert_eq!(frame["status"], "Simulated prices");
+        assert_eq!(frame["version"], 1);
+        assert_eq!(frame["minutes"], 5);
+        let candles = engine::aggregate(&data[..2994 + i], 5);
+        let rows = frame["bars"].as_array().unwrap();
+        assert_eq!(rows.len(), candles.len());
+        let last = rows.last().unwrap();
+        let closes = candles.iter().map(|b| b.c).collect::<Vec<_>>();
+        assert_eq!(last["close"], closes[rows.len() - 1]);
+        assert_eq!(last["time"], candles.last().unwrap().t);
+        assert_eq!(
+            last["ema"],
+            engine::analysis::ema(&closes, 20)[rows.len() - 1]
+        );
+    }
+    for args in [
+        ("Binance", "BTC/USDT", "1"),
+        ("Demo", "BTC", "0"),
+        ("Kraken", "BTC", "5"),
+    ] {
+        let out = run(args.0, args.1, args.2);
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+}

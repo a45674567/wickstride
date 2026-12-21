@@ -15,6 +15,8 @@
                 <TextBlock Text="Markets" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,20"/>
                 <TextBlock Text="Data source" Margin="0,0,0,6"/>
                 <ComboBox x:Name="SourceBox" SelectionChanged="ProviderChanged" AutomationProperties.Name="Data source"/>
+                <CheckBox x:Name="Live" Content="Live prices" Visibility="Collapsed" Click="LiveClick" Margin="0,12,0,0"
+                          ToolTip="Follow Binance spot candles. Rewinding stops live updates."/>
                 <TextBlock Text="Symbol" Margin="0,16,0,6"/>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -37,7 +39,7 @@
             </Grid.RowDefinitions>
             <DockPanel Margin="0,0,0,18">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                    <Button x:Name="Refresh" Content="Refresh" ToolTip="Reload snapshot (Ctrl+R)" Click="RefreshClick" Margin="8,0"/>
+                    <Button x:Name="Refresh" Content="Refresh" ToolTip="Refresh chart (Ctrl+R)" Click="RefreshClick" Margin="8,0"/>
                     <Button Content="Full workspace" ToolTip="Open your saved workspace for Pine, layouts, order flow and paper trading" Click="Workspace"/>
                 </StackPanel>
                 <TextBlock x:Name="Market" VerticalAlignment="Center" FontSize="23" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
