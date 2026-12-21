@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import AppKit
 
-struct Candle: Decodable, Sendable {
+struct Candle: Codable, Equatable, Sendable {
     let time: Int64
     let open, high, low, close, volume: Double
     let ema, sma, rsi: Double?
@@ -114,66 +114,104 @@ struct MarketPlot: View {
     let average: String
     let lineMode: Bool
     @Binding var hovered: Int?
+    let peer: Peer?
+    let lines: [Trace]
     @Environment(\.colorScheme) private var scheme
 
+    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
+        guard let first = bars.first, let last = bars.last else { return }
+        let w = max(1, size.width - 96), h = max(1, size.height - 44)
+        let panel = lines.filter { $0.kind == "panel" }.flatMap { $0.values.compactMap { $0 } }
+        let priceHeight = h * (panel.isEmpty ? 0.8 : 0.56)
+        let samples: [Candle?] = bars.map { b in
+            if let peer { return peer.lookup[b.time] }
+            return b
+        }
+        let present = samples.compactMap { $0 }
+        guard !present.isEmpty else {
+            ctx.draw(Text("No matching bars").foregroundColor(.secondary), at:CGPoint(x:w/2,y:h/2))
+            return
+        }
+        let dx = w / CGFloat(bars.count)
+        let volumes = max(1, present.map(\.volume).max() ?? 1)
+        let avgs: [Double?] = samples.map { average == "EMA 20" ? $0?.ema : average == "SMA 50" ? $0?.sma : nil }
+        let extra = lines.filter { $0.kind != "panel" }.flatMap { $0.values.compactMap { $0 } }
+        let values = avgs.compactMap { $0 } + extra
+        let low = min(present.map(\.low).min()!, values.min() ?? present[0].low)
+        let high = max(present.map(\.high).max()!, values.max() ?? present[0].high)
+        let pad = max((high-low)*0.06, abs(low)*0.00001, 0.000001)
+        let span = high-low+pad*2
+        func x(_ i: Int) -> CGFloat { (CGFloat(i)+0.5)*dx }
+        func y(_ v: Double) -> CGFloat { 10 + priceHeight * CGFloat((high+pad-v)/span) }
+        func segment(_ a: CGPoint, _ b: CGPoint, _ color: Color) {
+            var path = Path()
+            path.move(to: a)
+            path.addLine(to: b)
+            ctx.stroke(path, with: .color(color), lineWidth: 1)
+        }
+        func label(_ s: String, _ at: CGPoint, _ anchor: UnitPoint) {
+            ctx.draw(Text(s).font(.caption.monospacedDigit()).foregroundColor(.secondary), at: at, anchor: anchor)
+        }
+        let ticks = h < 200 ? 2 : 4
+        for j in 0...ticks {
+            let v = low-pad+span*Double(j)/Double(ticks)
+            segment(CGPoint(x: 0,y: y(v)), CGPoint(x: w,y: y(v)), Color.secondary.opacity(0.2))
+            label(number(v), CGPoint(x: size.width-2,y: y(v)), .trailing)
+        }
+        var price = Path(), study = Path()
+        var started = false
+        for (i, sample) in samples.enumerated() {
+            guard let b = sample else { started = false; continue }
+            let up = b.close >= b.open
+            let color: Color = up ? (scheme == .dark ? .mint : Color(red: 0,green: 0.48,blue: 0.39)) : (scheme == .dark ? .pink : .red)
+            let p = CGPoint(x:x(i),y:y(b.close))
+            if i == 0 || samples[i-1] == nil { price.move(to:p) } else { price.addLine(to:p) }
+            if !lineMode {
+                segment(CGPoint(x:x(i),y:y(b.low)), CGPoint(x:x(i),y:y(b.high)), color)
+                let body = CGRect(x:x(i)-dx*0.34, y:min(y(b.open),p.y), width:max(1,dx*0.68), height:max(1,abs(y(b.open)-p.y)))
+                if up && dx > 4 { ctx.stroke(Path(body),with:.color(color),lineWidth:1.25) }
+                else { ctx.fill(Path(body),with:.color(color)) }
+            }
+            let vh = h * (panel.isEmpty ? 0.15 : 0.09) * CGFloat(b.volume/volumes)
+            ctx.fill(Path(CGRect(x:x(i)-dx*0.34, y:priceHeight + h * (panel.isEmpty ? 0.2 : 0.12) + 12-vh, width:max(1,dx*0.68), height:vh)), with:.color(color.opacity(0.48)))
+            if let v = avgs[i] {
+                let point = CGPoint(x:x(i),y:y(v))
+                if started { study.addLine(to:point) } else { study.move(to:point); started = true }
+            }
+        }
+        if lineMode { ctx.stroke(price, with:.color(.accentColor),lineWidth:2) }
+        ctx.stroke(study, with:.color(.orange),lineWidth:1.7)
+        let bottom = panel.min() ?? 0, top = panel.max() ?? 1
+        if !panel.isEmpty {
+            segment(CGPoint(x:0,y:h*0.72+12),CGPoint(x:w,y:h*0.72+12),.secondary)
+            label(number(top),CGPoint(x:size.width-2,y:h*0.76+12),.trailing)
+            if h>175 { label(number(bottom),CGPoint(x:size.width-2,y:h+10),.trailing) }
+        }
+        for (index, trace) in lines.enumerated() {
+            var path = Path(), connected = false
+            for (i, sample) in trace.values.enumerated() where samples.indices.contains(i) {
+                guard let value = sample else { connected=false; continue }
+                let fraction = top == bottom ? 0.5 : (top-value)/(top-bottom)
+                let py = trace.kind == "panel" ? 12+h*(0.76+0.23*CGFloat(fraction)) : y(value)
+                let point = CGPoint(x:x(i),y:py)
+                if connected { path.addLine(to:point) } else { path.move(to:point); connected=true }
+            }
+            let style = StrokeStyle(lineWidth:1.7, dash:trace.kind=="peer" ? [6,3] : [])
+            ctx.stroke(path,with:.color(trace.color(index)),style:style)
+        }
+        if let i = hovered, bars.indices.contains(i) {
+            segment(CGPoint(x:x(i),y:10),CGPoint(x:x(i),y:h+12),.secondary)
+            if let b = samples[i] {
+                ctx.fill(Path(ellipseIn:CGRect(x:x(i)-4,y:y(b.close)-4,width:8,height:8)),with:.color(.primary))
+            }
+        }
+        if w>215 { label(first.stamp,CGPoint(x:0,y:size.height-4),.bottomLeading) }
+        label(last.stamp+" UTC",CGPoint(x:w,y:size.height-4),.bottomTrailing)
+    }
     var body: some View {
         GeometryReader { geo in
             Canvas { ctx, size in
-                guard let first = bars.first, let last = bars.last else { return }
-                let w = max(1, size.width - 96), h = max(1, size.height - 44)
-                let priceHeight = h * 0.8
-                let dx = w / CGFloat(bars.count)
-                let volumes = max(1, bars.map(\.volume).max() ?? 1)
-                let avgs: [Double?] = bars.map { average == "EMA 20" ? $0.ema : average == "SMA 50" ? $0.sma : nil }
-                let values = avgs.compactMap { $0 }
-                let low = min(bars.map(\.low).min()!, values.min() ?? first.low)
-                let high = max(bars.map(\.high).max()!, values.max() ?? first.high)
-                let pad = max((high-low)*0.06, abs(low)*0.00001, 0.000001)
-                let span = high-low+pad*2
-                func x(_ i: Int) -> CGFloat { (CGFloat(i)+0.5)*dx }
-                func y(_ v: Double) -> CGFloat { 10 + priceHeight * CGFloat((high+pad-v)/span) }
-                func segment(_ a: CGPoint, _ b: CGPoint, _ color: Color) {
-                    var path = Path()
-                    path.move(to: a)
-                    path.addLine(to: b)
-                    ctx.stroke(path, with: .color(color), lineWidth: 1)
-                }
-                func label(_ s: String, _ at: CGPoint, _ anchor: UnitPoint) {
-                    ctx.draw(Text(s).font(.caption.monospacedDigit()).foregroundColor(.secondary), at: at, anchor: anchor)
-                }
-                for j in 0...4 {
-                    let v = low-pad+span*Double(j)/4
-                    segment(CGPoint(x: 0,y: y(v)), CGPoint(x: w,y: y(v)), Color.secondary.opacity(0.2))
-                    label(number(v), CGPoint(x: size.width-2,y: y(v)), .trailing)
-                }
-                var price = Path(), study = Path()
-                var started = false
-                for (i, b) in bars.enumerated() {
-                    let up = b.close >= b.open
-                    let color: Color = up ? (scheme == .dark ? .mint : Color(red: 0,green: 0.48,blue: 0.39)) : (scheme == .dark ? .pink : .red)
-                    let p = CGPoint(x:x(i),y:y(b.close))
-                    if i == 0 { price.move(to:p) } else { price.addLine(to:p) }
-                    if !lineMode {
-                        segment(CGPoint(x:x(i),y:y(b.low)), CGPoint(x:x(i),y:y(b.high)), color)
-                        let body = CGRect(x:x(i)-dx*0.34, y:min(y(b.open),p.y), width:max(1,dx*0.68), height:max(1,abs(y(b.open)-p.y)))
-                        if up && dx > 4 { ctx.stroke(Path(body),with:.color(color),lineWidth:1.25) }
-                        else { ctx.fill(Path(body),with:.color(color)) }
-                    }
-                    let vh = h * 0.15 * CGFloat(b.volume/volumes)
-                    ctx.fill(Path(CGRect(x:x(i)-dx*0.34, y:h+12-vh, width:max(1,dx*0.68), height:vh)), with:.color(color.opacity(0.48)))
-                    if let v = avgs[i] {
-                        let point = CGPoint(x:x(i),y:y(v))
-                        if started { study.addLine(to:point) } else { study.move(to:point); started = true }
-                    }
-                }
-                if lineMode { ctx.stroke(price, with:.color(.accentColor),lineWidth:2) }
-                ctx.stroke(study, with:.color(.orange),lineWidth:1.7)
-                if let i = hovered, bars.indices.contains(i) {
-                    segment(CGPoint(x:x(i),y:10),CGPoint(x:x(i),y:h+12),.secondary)
-                    ctx.fill(Path(ellipseIn:CGRect(x:x(i)-4,y:y(bars[i].close)-4,width:8,height:8)),with:.color(.primary))
-                }
-                label(first.stamp,CGPoint(x:0,y:size.height-4),.bottomLeading)
-                label(last.stamp+" UTC",CGPoint(x:w,y:size.height-4),.bottomTrailing)
+                draw(&ctx, size)
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -187,6 +225,10 @@ struct MarketPlot: View {
 }
 
 struct Markets: View {
+    @StateObject private var desk = Desk()
+    @State private var streamRevision = 0
+    @State private var editLayout = false
+    @State private var editPine = false
     @State private var request = Request()
     @State private var ticker = ""
     @State private var bars: [Candle] = []
@@ -233,6 +275,7 @@ struct Markets: View {
                             guard session === current else { return }
                             feedStatus = frame.status ?? ""
                             if !frame.bars.isEmpty {
+                                streamRevision += 1
                                 bars = frame.bars
                                 end = bars.count
                             }
@@ -253,7 +296,15 @@ struct Markets: View {
         guard !busy else { return }
         let resume = session != nil && next.source == "Binance"
         stopLive()
+        if request.source != next.source {
+            desk.layout = .single
+            desk.names = []
+            desk.compare = false
+        } else if let i = desk.names.firstIndex(of:next.symbol) {
+            desk.names[i] = request.symbol
+        }
         request = next
+        desk.reload(next)
         playing = false
         errorText = ""
         bars = []
@@ -334,14 +385,36 @@ struct Markets: View {
             }.labelsHidden().frame(width:102)
         }.disabled(busy)
     }
+    private var studyID: String {
+        let bar = end > 0 && end <= bars.count ? bars[end-1] : nil
+        return "\(desk.revision)-\(streamRevision)-\(end)-\(range)-\(bar?.time ?? 0)"
+    }
+    private var tools: some View {
+        HStack {
+            Button { playing=false; editLayout = true } label: {
+                Label("Layout · " + desk.layout.rawValue + (desk.compare ? " + Compare" : ""),systemImage:"square.grid.2x2")
+            }.help("Choose linked charts and comparison symbols")
+            if !desk.names.isEmpty {
+                Label("Linked by UTC",systemImage:"link").font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button { playing=false; editPine=true } label: {
+                Label("Pine Editor",systemImage:"chevron.left.forwardslash.chevron.right")
+            }.keyboardShortcut("e",modifiers:[.command,.shift])
+        }.disabled(busy)
+    }
     private var replay: some View {
         HStack {
+            Button { playing=false; step(end-range/2) } label: { Label("Earlier half page",systemImage:"chevron.backward.2") }
+                .disabled(end<=1).help("Move all charts back half a page")
             Button { playing=false; step(end-1) } label: { Label("Previous",systemImage:"backward.end.fill") }.disabled(end<=1)
             Button {
                 if end==bars.count { step(max(1,end*2/3)) }
                 playing.toggle()
             } label: { Label(playing ? "Pause" : "Play",systemImage:playing ? "pause.fill" : "play.fill") }
             Button { playing=false; step(end+1) } label: { Label("Next",systemImage:"forward.end.fill") }.disabled(end==bars.count)
+            Button { playing=false; step(end+range/2) } label: { Label("Later half page",systemImage:"chevron.forward.2") }
+                .disabled(end==bars.count).help("Move all charts forward half a page")
             Slider(value:Binding(get:{Double(end)},set:{playing=false;step(Int($0))}),in:1...Double(max(2,bars.count)),step:1).accessibilityLabel("Replay bar")
             Text("\(end) / \(bars.count)").monospacedDigit()
             Button("Latest") { step(bars.count) }
@@ -351,8 +424,9 @@ struct Markets: View {
         NavigationSplitView {
             sidebar
         } detail: {
-            VStack(alignment:.leading,spacing:16) {
+            VStack(alignment:.leading,spacing:10) {
                 controls
+                tools
                 if session != nil {
                     Label(feedStatus, systemImage: feedStatus == "Streaming" ? "wave.3.right" : "clock")
                         .foregroundStyle(.secondary).textSelection(.enabled)
@@ -372,12 +446,18 @@ struct Markets: View {
                     }
                     Text("O  \(number(b.open))     H  \(number(b.high))     L  \(number(b.low))     Vol  \(number(b.volume))     RSI 14  \(number(b.rsi))")
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                    MarketPlot(bars:visible,average:average,lineMode:lineMode,hovered:$hovered)
+                    ChartBoard(desk:desk,symbol:request.symbol,bars:visible,average:average,lineMode:lineMode,hovered:$hovered)
+                        .task(id:studyID) {
+                            await desk.update(request,prefix:Array(bars.prefix(end)),range:range,
+                                              closed:request.source=="Demo" || end<bars.count)
+                        }
                     Divider()
                     replay
                 } else { Spacer() }
-            }.padding(20).frame(minWidth:620,minHeight:440)
+            }.padding(20).frame(minWidth:650,minHeight:600)
         }
+        .sheet(isPresented:$editLayout) { LayoutSheet(desk:desk,request:request) }
+        .sheet(isPresented:$editPine) { PineSheet(desk:desk) }
         .navigationTitle(request.symbol)
         .navigationSubtitle(request.source)
         .toolbar {
@@ -385,7 +465,7 @@ struct Markets: View {
             Button {
                 do { try Engine.process().run() } catch { errorText=error.localizedDescription }
             } label: { Label("Full Workspace",systemImage:"rectangle.split.3x1") }
-            .help("Open the saved workspace for Pine, layouts, order flow and paper trading")
+            .help("Open the saved workspace for drawing tools, order flow and paper trading")
             .keyboardShortcut("w",modifiers:[.command,.shift])
         }
         .onAppear { if bars.isEmpty { load(request) } }
@@ -419,7 +499,14 @@ struct Terminal: App {
             }
             guard sizes == [599,599,600,600,600,600,600], last?.ema == bars.last?.ema,
                   last?.close == bars.last?.close else { exit(2) }
-            print("SwiftUI snapshot and stream verified")
+            let scripts = try Engine.query("--pine-library",nil,as:[String:String].self)
+            let peer = try Engine.read(Request(symbol:"ETHUSDT"))
+            let study = Study(symbol:"BTCUSDT",minutes:5,closed:true,range:50,
+                              bars:Array(bars.prefix(200)),script:scripts["hma"] ?? "",peers:[peer])
+            let report = try Engine.evaluate(study)
+            guard scripts.count == 30, report.lines.count == 2, report.lines[0].values.first! == bars[150].close,
+                  report.lines[1].kind == "plot", report.lines[1].values.count == 50 else { exit(2) }
+            print("SwiftUI snapshot, stream, linked comparison and Pine verified")
         } else { Terminal.main() }
     }
 }

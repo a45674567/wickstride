@@ -47,7 +47,8 @@ public partial class MainWindow : Window
         } catch (IOException) { } catch (UnauthorizedAccessException) { }
         foreach (var item in initial) favorites.Add(item);
         Watch.ItemsSource = favorites;
-        Plot.Inspect = ShowBar;
+        InitializeDesk();
+        ArrangeTiles();
         timer.Tick += (_, _) => Seek(end + 1);
         Closed += (_, _) => { timer.Stop(); StopLive(); };
         Loaded += (_, _) => { ready = true; LoadMarket(); };
@@ -76,6 +77,9 @@ public partial class MainWindow : Window
     void ProviderChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!ready || loading) return;
+        layout = 0;
+        names = [];
+        compare = false;
         symbol = Provider switch {
             "Frankfurter" => "EURUSD", "Kraken" => "XBTUSD", "Alpaca" => "AAPL",
             "TwelveData" => "EUR/USD", _ => "BTCUSDT"
@@ -88,20 +92,35 @@ public partial class MainWindow : Window
     void PickFavorite(object sender, SelectionChangedEventArgs e)
     {
         if (!ready || loading || Watch.SelectedItem is not string item || item == symbol) return;
-        symbol = item;
-        LoadMarket();
+        ChooseTicker(item);
     }
     void Choose(object sender, RoutedEventArgs e)
     {
         if (loading) return;
         var input = Ticker.Text.Trim().ToUpperInvariant();
         if (!Valid(input)) { Message.Text = "Check the ticker and try again."; return; }
+        ChooseTicker(input);
+    }
+    void ChooseTicker(string input)
+    {
+        int peer = Array.IndexOf(names, input);
+        if (peer >= 0) names[peer] = symbol;
         symbol = input;
         LoadMarket();
     }
     void TickerKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) Choose(sender, e); }
     void Shortcut(object sender, KeyEventArgs e)
     {
+        if (!loading && bars.Length > 0 && Keyboard.Modifiers == ModifierKeys.None &&
+            !Ticker.IsKeyboardFocusWithin && (e.Key == Key.PageUp || e.Key == Key.PageDown)) {
+            Pause();
+            Seek(end + (e.Key == Key.PageUp ? -1 : 1) * Ranges[RangeBox.SelectedIndex] / 2);
+            e.Handled = true;
+            return;
+        }
+        if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.E && !loading) {
+            PineClick(sender, e); e.Handled = true; return;
+        }
         if (Keyboard.Modifiers != ModifierKeys.Control) return;
         if (e.Key == Key.R) { LoadMarket(); e.Handled = true; }
         if (e.Key == Key.K) { Ticker.Focus(); Ticker.SelectAll(); e.Handled = true; }
@@ -180,6 +199,7 @@ public partial class MainWindow : Window
         Replay.IsEnabled = false;
         Interval.IsEnabled = Provider != "Frankfurter";
         bars = [];
+        ReloadPeers();
         Plot.Set(bars, 0, false);
         Price.Text = Delta.Text = TimeLabel.Text = Stats.Text = "";
         if (resume) {
@@ -227,7 +247,7 @@ public partial class MainWindow : Window
         Position.Text = $"{end} / {bars.Length}";
         var start = Math.Max(0, end - Ranges[RangeBox.SelectedIndex]);
         ShowBar(bars[end - 1]);
-        Plot.Set(bars[start..end], Overlay.SelectedIndex, StyleBox.SelectedIndex == 1, session != null);
+        RenderWindow(bars[start..end]);
     }
     void ShowBar(Candle b)
     {
@@ -255,6 +275,22 @@ public partial class MainWindow : Window
         if (!test.IsCancellationRequested || end != 200 || Message.Text != "Replay")
             throw new InvalidDataException("Late frame overwrote replay");
         if (Price.Text != Candle.Format(data[199].Close) || Plot.Count != 100) throw new InvalidDataException("Replay mismatch");
+        var library = await Engine.Library();
+        if (library.Count != 30) throw new InvalidDataException("Pine library mismatch");
+        peers = [await Engine.Read("Demo","ETHUSDT",5), await Engine.Read("Demo","SOLUSDT",5),
+                 await Engine.Read("Demo","BNBUSDT",5)];
+        names = ["ETHUSDT","SOLUSDT","BNBUSDT"];
+        layout = 3;
+        ArrangeTiles();
+        Seek(200);
+        Crosshair(10);
+        if (Panels.Rows != 2 || Panels.Columns != 2 || charts.Any(c => c.Count != 100) ||
+            Price.Text != Candle.Format(data[110].Close) || PeerThree.Highlight(10)?.Time != data[110].Time)
+            throw new InvalidDataException("Linked charts mismatch");
+        var report = await Engine.Evaluate(new Study(symbol,5,true,100,data[..200],library["hma"],peers),CancellationToken.None);
+        if (report.Lines.Length != 4 || report.Lines[0].Values[0] != data[100].Close ||
+            report.Lines[3].Kind != "plot") throw new InvalidDataException("Study mismatch");
+        Plot.Apply(report.Lines);
         Plot.Measure(new Size(800, 500));
         Plot.Arrange(new Rect(0, 0, 800, 500));
         var image = new System.Windows.Media.Imaging.RenderTargetBitmap(800, 500, 96, 96, PixelFormats.Pbgra32);

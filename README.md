@@ -8,7 +8,7 @@ Native Rust desktop charts, order flow and local strategy research. Runs offline
 
 ## Start
 
-Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 7 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
+Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 8 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
 
 ### Native market views
 
@@ -22,7 +22,20 @@ For keyless live prices, select **Binance** and turn on **Live prices** in the s
 
 Changing Binance symbols or intervals and refreshing restart an active stream. Switching providers, turning off Live prices or rewinding stops it. **Latest** moves to the end of the frozen series. Enable **Live prices** again to return to the market. Other native sources use manual snapshots.
 
-Choose **Full Workspace** to open the existing Rust desktop with its saved provider, layout and ticker. This opens a separate window and keeps the native chart independent. Use the full workspace for multiple charts, Pine, order flow, comparisons, source-bar replay and paper trading. On Windows you can also start wickstride.exe directly.
+Choose **Full Workspace** to open the existing Rust desktop with its saved provider, layout and ticker. This opens a separate window and keeps the native chart independent. Use the full workspace for all 41 layouts, Pine drawing objects, order flow, named comparison sets, source-bar replay and paper trading. On Windows you can also start wickstride.exe directly.
+
+#### Linked charts and comparisons
+
+1. In Demo, keep BTCUSDT as the primary chart. Open **Layout**, choose **Grid** and enter `ETHUSDT, SOLUSDT, BNBUSDT`. **Columns** and **Rows** show just the first peer. **Single** keeps one chart.
+2. Select **Compare returns** to draw up to three dashed lines over the primary price chart, even in Single. The legend reports each percentage change across the shared visible timestamps. Each line starts at the primary close at the first shared bar. Gaps remain blank. The comparison needs at least two common timestamps.
+3. Select **Apply**, then hover any pane. The crosshair, interval, range, slider and replay use the same UTC clock. Use the double chevrons on Mac or Page Up and Page Down on Windows to move half a page. Choosing a peer as the primary swaps the two symbols.
+4. Peer charts use snapshots and omit the last network bar, which may be incomplete. Refresh, changing the primary or interval, and applying a layout request fresh snapshots. Each peer can count against provider limits. Switching providers resets the layout to Single. The last entered ticker list is saved locally.
+
+#### Pine editor
+
+Open **Pine editor** with Cmd Shift E on Mac or Ctrl Shift E on Windows. Edit the local draft or load one of 30 bundled examples. Choose **Run** with Cmd Enter or Ctrl Enter. The script runs on the primary chart through the replay cursor. Changing the range keeps prior bars available for indicator warm-up. Choose **Remove study** to stop recalculation and retain your draft.
+
+Try `hma` for a price overlay, `atr` for a separate scale and `strat_ma_cross` for simulated trades and equity. The native views draw numeric plots and report drawing and alert counts. The full workspace displays drawing objects and detailed strategy results. Only run trusted scripts. See [Pine support](docs/PINE.md).
 
 ### Full workspace
 
@@ -109,6 +122,8 @@ timestamp,open,high,low,close,volume
 Run `wickstride --stream-check` to confirm the Binance WebSocket itself delivers candles, trades and depth. This check never uses the polling fallback. Run `wickstride --help` for the command list or `wickstride --version` for the build version. On macOS the Rust CLI is `Wickstride.app/Contents/MacOS/wickstride`. Run `wickstride --chart-data Demo BTCUSDT 5` to print the same versioned JSON snapshot read by the native views.
 
 Run `wickstride --chart-stream Binance BTCUSDT 5` for newline-delimited JSON. Each line carries the version, source, symbol, interval in minutes, status and complete chart series. An empty bars array means history is still unavailable. Replace the displayed series on each nonempty update. Timestamps are UTC milliseconds at bar open. Stop with Ctrl C. Substitute Demo for Binance to run a finite, simulated stream offline.
+
+Run `wickstride --pine-library` to get a JSON map of script names to source. Pipe a JSON request to `wickstride --chart-study` for the same plots and comparison series as the native views. See the [request format](docs/PINE.md#native-chart-interface).
 
 From the repository after a debug build, try
 

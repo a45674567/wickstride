@@ -12,6 +12,7 @@ namespace Wickstride.Native;
 public record Candle(long Time, double Open, double High, double Low, double Close,
                      double Volume, double? Ema, double? Sma, double? Rsi)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
     public string Stamp => DateTimeOffset.FromUnixTimeMilliseconds(Time).ToString("dd MMM HH:mm");
     public static string Format(double? value) => value is double n
         ? n.ToString(Math.Abs(n) < 10 ? "N5" : "N2") : "—";
@@ -19,7 +20,7 @@ public record Candle(long Time, double Open, double High, double Low, double Clo
 
 record Snapshot(int Version, string Symbol, string Source, int Minutes, Candle[] Bars, string? Status);
 
-static class Engine
+static partial class Engine
 {
     public static string PathName => Path.Combine(AppContext.BaseDirectory, "wickstride.exe");
     static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };

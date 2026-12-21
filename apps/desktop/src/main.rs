@@ -10,6 +10,7 @@ mod orders;
 mod panels;
 mod panes;
 mod state;
+mod study;
 mod theme;
 use eframe::egui::{self, *};
 use engine::{

@@ -12,7 +12,7 @@ def compile_native():
     if sys.platform == "darwin":
         subprocess.run(["xcrun","swiftc","-swift-version","5","-O","-parse-as-library",
                         "-target","arm64-apple-macosx14.0",
-                        ROOT / "apps/macos/Wickstride.swift", "-o", OUT / "WickstrideNative"],check=True)
+                        ROOT / "apps/macos/Wickstride.swift", ROOT / "apps/macos/Desk.swift", "-o", OUT / "WickstrideNative"],check=True)
     if sys.platform == "win32":
         subprocess.run(["dotnet","publish",ROOT / "apps/windows/Wickstride.Native.csproj",
                         "-c","Release","-o",OUT],check=True)

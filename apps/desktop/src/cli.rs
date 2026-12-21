@@ -23,6 +23,8 @@ Launch the desktop with no arguments.
   -o, --output=FILE      write results to a new file (default stdout)
       --chart-data       emit a chart snapshot and indicators as JSON
       --chart-stream     stream Binance spot or finite Demo updates as NDJSON
+      --pine-library     list all bundled Pine sources as JSON
+      --chart-study      evaluate a chart request from JSON on stdin
       --quotes           request recent BTCUSDT bars
       --snapshot-check   check public trades, depth and candles
       --stream-check     check Binance WebSocket connectivity
@@ -74,6 +76,8 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
                 | "--compare"
                 | "--chart-data"
                 | "--chart-stream"
+                | "--pine-library"
+                | "--chart-study"
                 | "--quotes"
                 | "--snapshot-check"
                 | "--stream-check"
@@ -206,6 +210,20 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
         "--compare" => return compare_files(opts),
         "--chart-data" | "--chart-stream" => {
             return chart_data(&opts.files, opts.command == "--chart-stream").await;
+        }
+        "--pine-library" => {
+            let scripts = pine::SCRIPTS
+                .into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>();
+            return write_report(None, serde_json::json!(scripts).to_string());
+        }
+        "--chart-study" => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(8_000_001)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            return write_report(None, study::evaluate(&bytes)?.to_string());
         }
         "--verify" => return pine::verify(),
         "--snapshot-check" => {

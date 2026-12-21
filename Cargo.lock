@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "csv",
  "rust_decimal",
@@ -3753,7 +3753,7 @@ dependencies = [
 
 [[package]]
 name = "wickstride"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "chrono",
  "directories",
