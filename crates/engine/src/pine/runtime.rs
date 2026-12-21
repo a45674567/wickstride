@@ -199,6 +199,7 @@ struct Vm<'a> {
     frames: Vec<Frame>,
     scope: usize,
     states: HashMap<Site, ta::State>,
+    expressions: HashMap<Site, Vec<f64>>,
     plots: HashMap<Site, usize>,
     alerts: BTreeMap<Site, Vec<usize>>,
     arrays: Vec<Vec<Value>>,
@@ -225,6 +226,8 @@ impl Vm<'_> {
             "volume" => b.v,
             "hl2" => (b.h + b.l) / 2.,
             "hlc3" => (b.h + b.l + b.c) / 3.,
+            "hlcc4" => (b.h + b.l + 2. * b.c) / 4.,
+            "time_close" => (b.t as f64) + self.minutes as f64 * 60000.,
             "ohlc4" => (b.o + b.h + b.l + b.c) / 4.,
             "time" => b.t as f64,
             "bar_index" => index as f64,
@@ -245,6 +248,8 @@ impl Vm<'_> {
         }
         let last = self.i + 1 == self.bars.len();
         Ok(match key {
+            "math.pi" => Num(std::f64::consts::PI),
+            "math.e" => Num(std::f64::consts::E),
             "true" | "strategy.long" | "yloc.abovebar" => Num(1.),
             "false" | "display.none" => Num(0.),
             "na" => NA,
@@ -253,7 +258,23 @@ impl Vm<'_> {
             "barstate.islast" => Value::flag(last),
             "barstate.isconfirmed" | "barstate.ishistory" => Value::flag(!last || self.closed),
             "barstate.isrealtime" => Value::flag(last && !self.closed),
+            "timeframe.isintraday" | "timeframe.isminutes" => Value::flag(self.minutes < 1440),
+            "timeframe.isdaily" => Value::flag(
+                self.minutes >= 1440 && self.minutes % 1440 == 0 && self.minutes % 10080 != 0,
+            ),
+            "timeframe.isweekly" => Value::flag(self.minutes % 10080 == 0),
+            "timeframe.isdwm" => Value::flag(self.minutes >= 1440),
             "timeframe.period" if self.minutes == 1440 => Value::text("D"),
+            "timeframe.period" if self.minutes % 10080 == 0 => {
+                Value::text(&format!("{}W", self.minutes / 10080))
+            }
+            "timeframe.period" if self.minutes % 1440 == 0 => {
+                Value::text(&format!("{}D", self.minutes / 1440))
+            }
+            "timeframe.multiplier" if self.minutes % 10080 == 0 => {
+                Num((self.minutes / 10080) as f64)
+            }
+            "timeframe.multiplier" if self.minutes % 1440 == 0 => Num((self.minutes / 1440) as f64),
             "timeframe.period" => Value::text(&self.minutes.to_string()),
             "timeframe.multiplier" => Num(self.minutes as f64),
             "syminfo.mintick" => Num(if self.bars[0].c.abs() < 10. {
@@ -331,9 +352,29 @@ impl Vm<'_> {
         match e {
             Expr::Literal(v) => Ok(v.clone()),
             Expr::Name(k) => self.name(k),
+            Expr::SeriesAt(id, expr, offset) => {
+                // Evaluate on every visit, including warm-up bars and offset zero.
+                let Num(value) = self.eval(expr)? else {
+                    return Err("Expected a numeric series".into());
+                };
+                let d = self.eval(offset)?.n();
+                if !d.is_finite() || d < 0. || d.fract() != 0. {
+                    return Err("Invalid history offset".into());
+                }
+                let site = (self.scope, *id);
+                let len = self.expressions.get(&site).map_or(0, Vec::len);
+                self.reserve(self.i + 1 - len)?;
+                let series = self.expressions.entry(site).or_default();
+                series.resize(self.i + 1, f64::NAN);
+                series[self.i] = value;
+                Ok(Num(self
+                    .i
+                    .checked_sub(d as usize)
+                    .map_or(f64::NAN, |j| series[j])))
+            }
             Expr::At(k, d) => {
                 let d = self.eval(d)?.n();
-                if !d.is_finite() || d < 0. {
+                if !d.is_finite() || d < 0. || d.fract() != 0. {
                     return Err("Invalid history offset".into());
                 }
                 if d == 0. {
@@ -525,7 +566,12 @@ impl Vm<'_> {
         }
     }
     fn call(&mut self, site: Site, name: &str, a: Args, dynamic: bool) -> Result<Value> {
-        if a.0.is_empty() && !matches!(name, "array.new" | "strategy.close_all") {
+        if a.0.is_empty()
+            && !matches!(
+                name,
+                "array.new" | "strategy.close_all" | "timeframe.in_seconds"
+            )
+        {
             return Err(format!("Missing arguments to {name}"));
         }
         let (x, y) = (a.n(0), a.n(1));
@@ -558,7 +604,8 @@ impl Vm<'_> {
                 NA
             }
             "input" | "input.bool" | "input.float" | "input.int" | "input.color"
-            | "input.source" | "input.string" => a.param("defval", 0).clone(),
+            | "input.source" | "input.string" | "input.timeframe" | "input.symbol"
+            | "input.time" | "input.price" => a.param("defval", 0).clone(),
             "plot" => {
                 if a.named("display").is_some_and(|v| v.n() == 0.) {
                     return Ok(NA);
@@ -604,12 +651,38 @@ impl Vm<'_> {
                 NA
             }
             "fill" => NA,
-            "timeframe.change" => {
-                let step = match a.get(0).string().as_str() {
-                    "D" | "1D" => 86400000,
-                    _ => return Err("Only UTC daily anchors are supported".into()),
+            "timeframe.in_seconds" | "timeframe.change" => {
+                let tf = a.param("timeframe", 0).string();
+                let seconds = if a.0.is_empty() || tf.is_empty() {
+                    self.minutes
+                        .checked_mul(60)
+                        .filter(|n| *n > 0)
+                        .ok_or("Invalid chart timeframe")?
+                } else {
+                    let (digits, unit) = match tf.as_bytes().last() {
+                        Some(b'D') => (&tf[..tf.len() - 1], 86400),
+                        Some(b'W') => (&tf[..tf.len() - 1], 604800),
+                        Some(b'S') => (&tf[..tf.len() - 1], 1),
+                        _ => (tf.as_str(), 60),
+                    };
+                    let n = if digits.is_empty() {
+                        1
+                    } else {
+                        digits.parse::<i64>().map_err(|_| "Invalid timeframe")?
+                    };
+                    if !(1..=43200).contains(&n) {
+                        return Err("Invalid timeframe multiplier".into());
+                    }
+                    n * unit
                 };
-                Value::flag(self.i == 0 || self.bars[self.i - 1].t / step != b.t / step)
+                if name == "timeframe.in_seconds" {
+                    Num(seconds as f64)
+                } else {
+                    // Unix epoch starts Thursday. Weekly anchors begin Monday UTC.
+                    let offset = if tf.ends_with('W') { 3 * 86400 } else { 0 };
+                    let bucket = |t: i64| (t / 1000 + offset) / seconds;
+                    Value::flag(self.i == 0 || bucket(self.bars[self.i - 1].t) != bucket(b.t))
+                }
             }
             "str.tostring" => {
                 if a.get(1).string() == "format.mintick" {
@@ -646,6 +719,16 @@ impl Vm<'_> {
             "float" => Num(x),
             "int" => Num(x.trunc()),
             "bool" => Value::flag(a.get(0).yes()),
+            "math.exp" => Num(x.exp()),
+            "math.log10" => Num(x.log10()),
+            "math.sin" => Num(x.sin()),
+            "math.cos" => Num(x.cos()),
+            "math.tan" => Num(x.tan()),
+            "math.asin" => Num(x.asin()),
+            "math.acos" => Num(x.acos()),
+            "math.atan" => Num(x.atan()),
+            "math.todegrees" => Num(x.to_degrees()),
+            "math.toradians" => Num(x.to_radians()),
             "math.sqrt" => Num(x.sqrt()),
             "math.floor" => Num(x.floor()),
             "math.ceil" => Num(x.ceil()),
@@ -771,6 +854,7 @@ pub fn execute(
         frames: vec![Frame::default()],
         scope: 0,
         states: HashMap::new(),
+        expressions: HashMap::new(),
         plots: HashMap::new(),
         alerts: BTreeMap::new(),
         arrays: vec![],

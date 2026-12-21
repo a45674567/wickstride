@@ -31,7 +31,6 @@ pub struct View {
     pub offset: f32,
     pub count: f32,
     pub draft: Option<Drawing>,
-    pub focus: Option<i64>,
 }
 pub struct Chart<'a> {
     pub data: &'a [Bar],
@@ -54,6 +53,7 @@ pub struct Chart<'a> {
 }
 pub struct Reply {
     pub clicked: bool,
+    pub navigated: bool,
     pub drawing: Option<Drawing>,
     pub cross: Option<i64>,
     pub level: Option<f64>,
@@ -82,6 +82,7 @@ impl Chart<'_> {
     pub fn show(&self, ui: &mut Ui, rect: Rect, i: usize, view: &mut View, t: Theme) -> Reply {
         let response = ui.interact(rect, ui.id().with(("chart", i)), Sense::click_and_drag());
         let mut reply = Reply {
+            navigated: response.double_clicked(),
             clicked: response.clicked() || response.drag_started(),
             drawing: None,
             cross: None,
@@ -97,7 +98,7 @@ impl Chart<'_> {
         let narrow = rect.width() < 340.;
         let axis = if narrow { 6. } else { 85. };
         let font = if self.single { 17. } else { 13. };
-        p.text(
+        let title = p.text(
             rect.min + vec2(14., 10.),
             Align2::LEFT_TOP,
             &self.label,
@@ -131,17 +132,20 @@ impl Chart<'_> {
         if response.double_clicked() {
             view.count = 112.;
             view.offset = 0.;
-            view.focus = None;
         }
         if response.hovered() {
             let wheel = ui.input(|x| x.smooth_scroll_delta);
-            if let Some(pos) = hover {
+            if wheel != Vec2::ZERO
+                && let Some(pos) = hover
+            {
+                reply.navigated = true;
                 let frac = ((plot.right() - pos.x) / plot.width()).clamp(0., 1.);
                 let n = (view.count * (-wheel.y / 320.).exp()).clamp(10., 2000.);
                 view.offset += (view.count - n) * frac + wheel.x * view.count / plot.width();
                 view.count = n;
             }
             if self.tool == 0 && response.dragged() {
+                reply.navigated = true;
                 view.offset += ui.input(|x| x.pointer.delta().x) * view.count / plot.width()
             }
         }
@@ -163,6 +167,7 @@ impl Chart<'_> {
         let time_index = |t: i64| bars.partition_point(|b| b.t <= t).saturating_sub(1);
         let mut cursor = self
             .cross
+            .filter(|&t| t >= bars[0].t)
             .map(time_index)
             .filter(|&i| i >= start && i < end);
         if let Some(pt) = hover.filter(|pt| pt.x < plot.right()) {
@@ -185,7 +190,7 @@ impl Chart<'_> {
             )
         });
         let col = t.direction(b.c >= b.o);
-        if rect.width() > 590. {
+        if rect.right() - title.right() > 140. {
             let stats = format!(
                 "O {}   H {}   L {}   C {}   {:+.2}%",
                 price(b.o),
@@ -194,7 +199,19 @@ impl Chart<'_> {
                 price(b.c),
                 100. * (b.c - b.o) / b.o.abs().max(1e-12)
             );
-            text(p, rect.min + vec2(168., 14.), Align2::LEFT_TOP, stats, col);
+            let available = rect.right() - title.right() - 28.;
+            let compact = format!(
+                "C {}   {:+.2}%",
+                price(b.c),
+                100. * (b.c - b.o) / b.o.abs().max(1e-12)
+            );
+            for label in [stats, compact, format!("C {}", price(b.c))] {
+                let line = p.layout_no_wrap(label, FontId::monospace(12.), col);
+                if line.size().x <= available {
+                    p.galley(pos2(title.right() + 16., rect.top() + 11.), line, col);
+                    break;
+                }
+            }
         }
         if self.single {
             let mut legend = match self.overlay {

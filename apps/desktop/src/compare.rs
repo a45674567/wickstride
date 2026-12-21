@@ -47,7 +47,7 @@ impl Peer {
         }
     }
 }
-#[derive(Default, PartialEq, Clone, Copy)]
+#[derive(Default, PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize, Debug)]
 enum Mode {
     #[default]
     Return,
@@ -120,7 +120,7 @@ impl Desk {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, w: &Workspace, t: Theme) {
+    fn controls(&mut self, ui: &mut Ui, w: &Workspace, t: Theme, library: &mut Library) {
         let file = w.venue == Venue::File;
         let network = !matches!(w.venue, Venue::File | Venue::Demo);
         if !self.initialized && w.venue == Venue::Demo {
@@ -139,6 +139,7 @@ impl Desk {
         let busy = self.peers.iter().any(|p| p.pending.is_some());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Compare").size(19.).strong());
+            library.menu(ui, self);
             ui.separator();
             if self.peers.len() < 3 {
                 ui.label(if file { "CSV path" } else { "Symbol" });
@@ -230,6 +231,11 @@ impl Desk {
 }
 impl App {
     pub fn compare_panel(&mut self, ui: &mut Ui, t: Theme) {
+        if self.active != 0 {
+            self.active = 0;
+            self.invalidate();
+            ui.ctx().request_repaint();
+        }
         let h = ui.available_height();
         ScrollArea::vertical()
             .id_salt("compare")
@@ -239,7 +245,12 @@ impl App {
 
     fn comparison_body(&mut self, ui: &mut Ui, t: Theme, h: f32) {
         let top = ui.cursor().top();
-        self.comparison.controls(ui, &self.w, t);
+        self.comparison.controls(ui, &self.w, t, &mut self.library);
+        if let Some(action) = self.library.action.take() {
+            self.set_action(action);
+            ui.ctx().request_repaint();
+            return;
+        }
         let panel = &self.comparison;
         if panel.peers.is_empty() {
             ui.add_space(16.);
@@ -586,4 +597,247 @@ fn plot(
         mark(&p, pos2(x(index), y(value(s, index))), i, t);
     }
     index
+}
+
+// Store only the recipe, never a snapshot of provider data. Keep this separate
+// from importable workspaces so that local CSV paths stay on this computer.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+struct Recipe {
+    venue: Venue,
+    symbol: String,
+    peers: Vec<String>,
+    minutes: i64,
+    window: usize,
+    mode: Mode,
+}
+impl Recipe {
+    fn valid(&self) -> bool {
+        (1..=3).contains(&self.peers.len())
+            && !self.symbol.is_empty()
+            && (1..=43200).contains(&self.minutes)
+            && [50, 100, 250, 500, 1000, 2000].contains(&self.window)
+            && self
+                .peers
+                .iter()
+                .all(|p| !p.is_empty() && (self.venue == Venue::File || feed::valid_ticker(p)))
+    }
+}
+enum Action {
+    Save(String),
+    Open(String),
+    Delete(String),
+}
+#[derive(Default)]
+pub struct Library {
+    sets: std::collections::BTreeMap<String, Recipe>,
+    name: String,
+    action: Option<Action>,
+    deleting: Option<String>,
+}
+impl Library {
+    pub fn load(db: Option<&Store>) -> Self {
+        let mut library = Self::default();
+        if let Some(sets) = db.and_then(|d| d.get("comparison_sets")) {
+            library.sets = sets;
+            library.sets.retain(|_, r| r.valid());
+        }
+        library
+    }
+    fn menu(&mut self, ui: &mut Ui, desk: &Desk) {
+        ui.menu_button("Saved sets", |ui| {
+            ui.set_min_width(276.);
+            ui.label("Set name");
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut self.name)
+                        .char_limit(48)
+                        .desired_width(156.)
+                        .hint_text("My markets"),
+                );
+                let name = self.name.trim();
+                let can_save = !name.is_empty()
+                    && !desk.peers.is_empty()
+                    && desk
+                        .peers
+                        .iter()
+                        .all(|p| p.pending.is_none() && p.data.is_ok());
+                let exists = self.sets.contains_key(name);
+                if ui
+                    .add_enabled(
+                        can_save,
+                        Button::new(if exists { "Update set" } else { "Save set" }),
+                    )
+                    .clicked()
+                {
+                    self.action = Some(Action::Save(name.to_owned()));
+                    ui.close_menu();
+                }
+            });
+            ui.separator();
+            if self.sets.is_empty() {
+                ui.label("Add peers and name the set to save it here.");
+            } else {
+                ui.label("Open a set to reload its markets and interval.");
+                ScrollArea::vertical().max_height(235.).show(ui, |ui| {
+                    for (name, recipe) in &self.sets {
+                        ui.push_id(name, |ui| {
+                            ui.strong(name);
+                            ui.label(format!(
+                                "{:?}   ·   {}   ·   {}   ·   {} {}",
+                                recipe.venue,
+                                recipe.symbol,
+                                interval(recipe.minutes),
+                                recipe.peers.len(),
+                                if recipe.peers.len() == 1 {
+                                    "peer"
+                                } else {
+                                    "peers"
+                                }
+                            ))
+                            .on_hover_text(recipe.peers.join(", "));
+                            ui.horizontal(|ui| {
+                                if ui.button("Open set").clicked() {
+                                    self.action = Some(Action::Open(name.clone()));
+                                    self.deleting = None;
+                                    ui.close_menu();
+                                }
+                                if self.deleting.as_ref() == Some(name) {
+                                    if ui.button("Confirm delete").clicked() {
+                                        self.action = Some(Action::Delete(name.clone()));
+                                        self.deleting = None;
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        self.deleting = None;
+                                    }
+                                } else if ui.button("Delete").clicked() {
+                                    self.deleting = Some(name.clone());
+                                }
+                            });
+                        });
+                    }
+                });
+            }
+            ui.separator();
+            ui.label("Sets and CSV paths stay on this device.");
+        });
+    }
+}
+impl App {
+    fn set_action(&mut self, action: Action) {
+        let mut next = self.library.sets.clone();
+        let message = match action {
+            Action::Open(name) => {
+                let r = &next[&name];
+                if self.w.venue != r.venue || self.w.symbol != r.symbol {
+                    if self.replay.is_some() {
+                        self.notice = "Exit replay before changing the base market.".into();
+                        return;
+                    }
+                    if r.venue == Venue::File
+                        && self
+                            .db
+                            .as_ref()
+                            .and_then(|db| db.get::<Vec<Bar>>(&format!("bars:File / {}", r.symbol)))
+                            .is_none()
+                    {
+                        self.notice =
+                            format!("Import the base CSV {} before opening this set.", r.symbol);
+                        return;
+                    }
+                    self.w.venue = r.venue;
+                    self.w.symbol = r.symbol.clone();
+                    self.w.intervals = Workspace::default().intervals;
+                    self.active = 0;
+                    self.connect();
+                }
+                self.w.intervals[self.active] = r.minutes.max(self.base);
+                self.invalidate();
+                self.comparison = Desk {
+                    mode: r.mode,
+                    window: Some(r.window),
+                    ..Default::default()
+                };
+                for s in &r.peers {
+                    self.comparison.add(r.venue, &r.symbol, s.clone());
+                }
+                self.library.name = name;
+                self.notice.clear();
+                return;
+            }
+            Action::Save(name) => {
+                let recipe = Recipe {
+                    venue: self.w.venue,
+                    symbol: self.w.symbol.clone(),
+                    peers: self
+                        .comparison
+                        .peers
+                        .iter()
+                        .map(|p| p.source.clone())
+                        .collect(),
+                    minutes: self.minutes(),
+                    window: self.comparison.window.unwrap_or(250),
+                    mode: self.comparison.mode,
+                };
+                if !recipe.valid() {
+                    self.notice = "Choose valid comparison markets before saving.".into();
+                    return;
+                }
+                next.insert(name.clone(), recipe);
+                format!("Saved comparison set “{name}”")
+            }
+            Action::Delete(name) => {
+                next.remove(&name);
+                if self.library.name == name {
+                    self.library.name.clear();
+                }
+                format!("Deleted comparison set “{name}”")
+            }
+        };
+        match self
+            .db
+            .as_ref()
+            .ok_or_else(|| "Local storage unavailable".to_owned())
+            .and_then(|db| db.put("comparison_sets", &next))
+        {
+            Ok(()) => {
+                self.library.sets = next;
+                self.notice = message;
+            }
+            Err(e) => self.notice = e,
+        }
+    }
+}
+#[cfg(test)]
+mod set_tests {
+    use super::*;
+    #[test]
+    fn library_preserves_recipe_without_workspace_paths() {
+        let db = Store::open(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+        let r = Recipe {
+            venue: Venue::File,
+            symbol: "a".into(),
+            minutes: 15,
+            peers: vec!["/local/b.csv".into()],
+            mode: Mode::Drawdown,
+            window: 100,
+        };
+        let invalid = Recipe {
+            window: 0,
+            ..r.clone()
+        };
+        db.put(
+            "comparison_sets",
+            &std::collections::BTreeMap::from([("pair", r.clone()), ("invalid", invalid)]),
+        )
+        .unwrap();
+        let loaded = Library::load(Some(&db));
+        assert_eq!(loaded.sets.len(), 1);
+        assert_eq!(loaded.sets["pair"], r);
+        assert!(
+            !serde_json::to_string(&Workspace::default())
+                .unwrap()
+                .contains("/local")
+        );
+    }
 }

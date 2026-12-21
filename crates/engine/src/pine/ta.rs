@@ -51,6 +51,41 @@ impl State {
         let default_source = |high| if high { b.h } else { b.l };
         let count = args.0.len();
         let n = match name {
+            "ta.barssince" => {
+                if args.param("condition", 0).yes() {
+                    self.smooth = Some(i as f64);
+                }
+                return Ok(Num(i as f64 - self.smooth.unwrap_or(NAN)));
+            }
+            "ta.valuewhen" => {
+                let occurrence = args.param("occurrence", 2).n();
+                if !(0.0..=100000.).contains(&occurrence) || occurrence.fract() != 0. {
+                    return Err("Expected a nonnegative integer occurrence".into());
+                }
+                if args.param("condition", 0).yes() {
+                    self.data.push([args.param("source", 1).n(), 0., 0.]);
+                }
+                return Ok(Num(self
+                    .data
+                    .len()
+                    .checked_sub(1 + occurrence as usize)
+                    .map_or(NAN, |j| self.data[j][0])));
+            }
+            "ta.rising" | "ta.falling" => {
+                let n = period(args.param("length", 1).n())?;
+                let current = args.param("source", 0).n();
+                let window = &self.data[self.data.len().saturating_sub(n)..];
+                *fuel = fuel
+                    .checked_sub(window.len())
+                    .ok_or("Study work limit exceeded")?;
+                let high = name == "ta.rising";
+                let prev = extreme(window, 0, high).0;
+                let better = if high { current > prev } else { current < prev };
+                if current.is_finite() {
+                    self.data.push([current, 0., 0.]);
+                }
+                return Ok(Num(if better { 1. } else { 0. }));
+            }
             "ta.tr" => return Ok(Num(tr(bars, i, args.get(0).yes()))),
             "ta.cum" => {
                 if x.is_finite() {
@@ -133,6 +168,14 @@ impl State {
                 self.data.push([x, b.v, 0.]);
                 return self.pivot(y, z, name, fuel);
             }
+            "ta.variance"
+            | "ta.range"
+            | "ta.median"
+            | "ta.percentile_nearest_rank"
+            | "ta.percentile_linear_interpolation" => {
+                x = args.param("source", 0).n();
+                period(args.param("length", 1).n())?
+            }
             "ta.correlation" => period(z)?,
             "ta.stoch" => period(args.n(3))?,
             "ta.sma" | "ta.ema" | "ta.rma" | "ta.wma" | "ta.vwma" | "math.sum" | "ta.stdev"
@@ -177,13 +220,48 @@ impl State {
                 window.iter().map(|v| v[0] * v[1]).sum::<f64>()
                     / window.iter().map(|v| v[1]).sum::<f64>()
             }
-            "ta.stdev" | "ta.dev" => {
+            "ta.range" => extreme(window, 0, true).0 - extreme(window, 0, false).0,
+            "ta.median" | "ta.percentile_nearest_rank" | "ta.percentile_linear_interpolation" => {
+                *fuel = fuel
+                    .checked_sub(n * n.ilog2() as usize)
+                    .ok_or("Percentile work limit exceeded")?;
+                let pct = if name == "ta.median" {
+                    50.
+                } else {
+                    args.param("percentage", 2).n()
+                };
+                if !(0.0..=100.).contains(&pct) {
+                    return Err("Percentage must be between 0 and 100".into());
+                }
+                let mut sorted = window.iter().map(|v| v[0]).collect::<Vec<_>>();
+                if sorted.iter().any(|x| !x.is_finite()) {
+                    return Ok(Num(NAN));
+                }
+                sorted.sort_unstable_by(f64::total_cmp);
+                if name == "ta.percentile_nearest_rank" {
+                    sorted[((pct * len / 100.).ceil() as usize).saturating_sub(1)]
+                } else {
+                    let rank = pct * (len - 1.) / 100.;
+                    let a = sorted[rank.floor() as usize];
+                    a + (sorted[rank.ceil() as usize] - a) * rank.fract()
+                }
+            }
+            "ta.stdev" | "ta.dev" | "ta.variance" => {
                 let avg = mean();
                 if name == "ta.dev" {
                     window.iter().map(|v| (v[0] - avg).abs()).sum::<f64>() / len
                 } else {
-                    let denom = if z == 0. { len - 1. } else { len };
-                    (window.iter().map(|v| (v[0] - avg).powi(2)).sum::<f64>() / denom).sqrt()
+                    let denom = if args.param("biased", 2).n() == 0. {
+                        len - 1.
+                    } else {
+                        len
+                    };
+                    let variance = window.iter().map(|v| (v[0] - avg).powi(2)).sum::<f64>() / denom;
+                    if name == "ta.variance" {
+                        variance
+                    } else {
+                        variance.sqrt()
+                    }
                 }
             }
             "ta.correlation" => {

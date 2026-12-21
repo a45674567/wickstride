@@ -20,6 +20,9 @@ pub struct Workspace {
     pub intervals: [i64; 8],
     pub style: Style,
     pub layout: usize,
+    pub pane_symbols: [Option<String>; 7],
+    pub pane_venue: Venue,
+    pub sync_time: bool,
     pub sidebar: bool,
     pub overlay: String,
     pub study: String,
@@ -51,6 +54,9 @@ impl Default for Workspace {
             intervals: [5, 15, 30, 60, 1, 3, 10, 120],
             style: Style::Candles,
             layout: 0,
+            pane_symbols: Default::default(),
+            pane_venue: Venue::Demo,
+            sync_time: false,
             sidebar: true,
             overlay: "EMA".into(),
             study: "None".into(),
@@ -90,6 +96,11 @@ impl Workspace {
                 .drawings
                 .iter()
                 .all(|d| d.points.len() >= 2 && d.kind <= 17)
+            && self
+                .pane_symbols
+                .iter()
+                .flatten()
+                .all(|s| super::feed::valid_ticker(s))
             && self.watch.len() <= 100
             && (0.8..=2.).contains(&self.scale)
     }
@@ -105,7 +116,7 @@ impl Store {
         std::fs::create_dir_all(base).map_err(|e| e.to_string())?;
         Self::open(Connection::open(base.join("workspace.db")).map_err(|e| e.to_string())?)
     }
-    fn open(db: Connection) -> Result<Self, String> {
+    pub(super) fn open(db: Connection) -> Result<Self, String> {
         db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, data TEXT NOT NULL); PRAGMA user_version=1;").map_err(|e|e.to_string())?;
         Ok(Self { db })
     }

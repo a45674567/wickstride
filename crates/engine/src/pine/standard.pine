@@ -100,3 +100,25 @@ ta.bb(source, length, mult) =>
     mean = ta.sma(source, length)
     spread = ta.stdev(source, length) * mult
     [mean, mean + spread, mean - spread]
+ta.cci(source, length) =>
+    basis = ta.sma(source, length)
+    spread = ta.dev(source, length)
+    (source - basis) / (0.015 * spread)
+ta.bbw(source, length, mult) =>
+    basis = ta.sma(source, length)
+    2 * mult * ta.stdev(source, length) / basis
+ta.hma(source, length) =>
+    half = math.max(1, int(length / 2))
+    root = math.max(1, math.round(math.sqrt(length)))
+    ta.wma(2 * ta.wma(source, half) - ta.wma(source, length), root)
+ta.swma(source) =>
+    (source[3] + 2 * source[2] + 2 * source[1] + source) / 6
+ta.cmo(series, length) =>
+    delta = ta.change(series)
+    up = math.sum(math.max(delta, 0), length)
+    down = math.sum(math.max(-delta, 0), length)
+    100 * (up - down) / (up + down)
+ta.wpr(length) =>
+    top = ta.highest(high, length)
+    bottom = ta.lowest(low, length)
+    -100 * (top - close) / (top - bottom)

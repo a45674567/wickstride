@@ -1,6 +1,6 @@
 # Native Pine runtime
 
-Alpha 3 runs Pine source in Rust inside the desktop executable. The editor, strategy tester and CLI all call the same parser and evaluator. You can edit the bundled scripts or supply a local file. The renderer consumes plots, levels, labels, segments and boxes. Fill shading, dynamic colors and some styling arguments can be omitted by the chart.
+Wickstride runs Pine source in Rust inside the desktop executable. The editor, strategy tester and CLI all call the same parser and evaluator. You can edit the bundled scripts or supply a local file. The renderer consumes plots, levels, labels, segments and boxes. Fill shading, dynamic colors and some styling arguments can be omitted by the chart.
 
 ## Supported subset
 
@@ -8,6 +8,13 @@ Alpha 3 runs Pine source in Rust inside the desktop executable. The editor, stra
 - Moving averages, sums, cumulative series, true range, standard deviation, correlation, regression, oscillators, pivots, crossover tests, daily UTC VWAP, Supertrend and SAR. See [series primitives](../crates/engine/src/pine/ta.rs) and [standard formulas](../crates/engine/src/pine/standard.pine).
 - Mutable arrays, line and box updates, label creation, deletion, alert conditions and strategy position variables. An alert condition records its bar index in script output. It does not send a system notification.
 - Single-position strategies with next-open market entries, reversals, full closes, stop and limit exits and percentage commissions. Both sides are simulated. The stop takes precedence on an ambiguous bar. The final open position is marked to the last close. These rules are independent of the manual paper account.
+
+## Alpha 5 additions
+
+- Index numeric function results or parenthesized expressions directly, such as `ta.sma(close, 20)[1]` or `(high - low)[2]`. Histories are scoped to each call site and function instance. Evaluate on every bar for continuous history.
+- Event studies include `ta.barssince`, numeric `ta.valuewhen` with zero-based occurrences, `ta.rising` and `ta.falling`. Rolling functions include range, variance, median, nearest-rank and linearly interpolated percentiles. Additional formulas include `ta.hma`, `ta.swma`, `ta.cci`, `ta.bbw`, `ta.cmo` and `ta.wpr`.
+- Added `hlcc4`, nominal `time_close`, timeframe flags, `timeframe.in_seconds`, and UTC `timeframe.change` for seconds, minutes, days and Monday-based weeks. Time values do not account for venue sessions or holidays. Chart intervals use whole minutes.
+- Added trigonometry, angle conversion, exponential and base-10 log functions, pi and e, and defaults for symbol, timeframe, price and time inputs. An input symbol does not fetch external bars. In a multi-chart layout the script receives only the selected pane's history.
 
 ## Boundaries
 

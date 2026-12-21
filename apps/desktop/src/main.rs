@@ -8,6 +8,7 @@ mod journal;
 mod lab;
 mod orders;
 mod panels;
+mod panes;
 mod state;
 mod theme;
 use eframe::egui::{self, *};
@@ -86,6 +87,7 @@ struct App {
     review: Option<journal::Review>,
     scanner: lab::Scanner,
     comparison: compare::Desk,
+    library: compare::Library,
     lab: Option<Result<engine::research::Lab, String>>,
     w: Workspace,
     db: Option<Store>,
@@ -98,6 +100,8 @@ struct App {
     notice: String,
     view: [chart::View; 8],
     active: usize,
+    driver: usize,
+    markets: HashMap<String, panes::Market>,
     cross: Option<i64>,
     tool: usize,
     redo: Vec<Drawing>,
@@ -178,6 +182,7 @@ impl App {
             review: None,
             scanner: Default::default(),
             comparison: Default::default(),
+            library: compare::Library::load(db.as_ref()),
             lab: None,
             w,
             db,
@@ -190,6 +195,8 @@ impl App {
             status: String::new(),
             view: Default::default(),
             active: 0,
+            driver: 0,
+            markets: HashMap::new(),
             cross: None,
             tool: 0,
             redo: vec![],
@@ -221,6 +228,12 @@ impl App {
         app
     }
     fn connect(&mut self) {
+        self.markets.clear();
+        self.driver = 0;
+        if self.w.pane_venue != self.w.venue {
+            self.w.pane_symbols = Default::default();
+            self.w.pane_venue = self.w.venue;
+        }
         self.comparison = Default::default();
         self.order = Default::default();
         self.scanner = Default::default();
@@ -287,7 +300,7 @@ impl App {
                 self.feed = Some(feed::start(
                     self.venue,
                     self.symbol.clone(),
-                    self.w.watch.clone(),
+                    Some(self.w.watch.clone()),
                 ));
             }
         }
@@ -360,7 +373,7 @@ impl App {
                 Tick::Book(d) => self.flow.snapshot(d),
             }
         }
-        if changed {
+        if changed && self.w.pane(self.active) == self.w.symbol {
             self.script_dirty = true;
         }
         ctx.request_repaint_after(Duration::from_millis(125));
@@ -408,19 +421,21 @@ impl App {
         }
     }
     fn run(&mut self) {
-        if self.visible().is_empty() {
+        self.script_on = true;
+        if self.pane_data(self.active).is_empty() {
+            self.script_dirty = false;
+            self.script_error = "Waiting for chart data".into();
             return;
         }
-        self.script_on = true;
         self.script_dirty = false;
         self.script_error.clear();
         self.ran = Instant::now();
         let (tx, rx) = channel();
         self.job = Some(rx);
         let m = self.minutes();
-        let b = aggregate(self.visible(), m);
+        let b = aggregate(self.pane_data(self.active), m);
         let source = self.w.source.clone();
-        let symbol = self.w.symbol.clone();
+        let symbol = self.w.pane(self.active).to_owned();
         let closed = self.replay.is_some() || matches!(self.w.venue, Venue::Demo | Venue::File);
         std::thread::spawn(move || {
             let _ = tx.send(pine::run(&source, &b, &symbol, m, closed));
@@ -463,6 +478,7 @@ impl App {
         }
     }
     fn switch(&mut self, s: String) {
+        self.active = 0;
         self.w.symbol = s;
         self.connect();
         self.panel = Panel::Chart
@@ -523,7 +539,7 @@ impl App {
             }
         }
         if ctx.input(|i| i.key_pressed(Key::Home)) {
-            self.view[self.active] = Default::default()
+            self.reset_view()
         }
     }
     fn charts(&mut self, ui: &mut Ui, t: Theme) {
@@ -531,6 +547,7 @@ impl App {
         let tiles = layouts::tiles(self.w.layout);
         let mut focus = None;
         let mut hover = None;
+        let linked = self.linked_window();
         for (i, [x, y, w, h]) in tiles.iter().copied().enumerate() {
             let r = Rect::from_min_size(
                 area.min + vec2(area.width() * x, area.height() * y),
@@ -538,13 +555,28 @@ impl App {
             )
             .shrink(1.);
             let m = self.w.intervals[i];
-            let b = aggregate(self.visible(), m);
-            let b = analysis::transform(&b, self.w.style);
+            let symbol = self.w.pane(i).to_owned();
+            let primary = symbol == self.w.symbol;
+            let b = aggregate(self.pane_data(i), m);
+            let mut b = analysis::transform(&b, self.w.style);
             let selected = i == self.active;
-            let key = self.w.key();
+            let key = format!("{:?} / {}", self.w.venue, symbol);
+            let mut label = format!("{symbol}   ·   {}", interval(m));
+            let status = self.pane_status(i);
+            if !status.is_empty() {
+                label.push_str(&format!("   ·   {status}"));
+            }
+            if i != self.driver
+                && !b.is_empty()
+                && let Some(window) = &linked
+                && !window.apply(&b, m, &mut self.view[i])
+            {
+                b.clear();
+                label.push_str("   ·   Outside history");
+            }
             let chart = chart::Chart {
                 data: &b,
-                label: format!("{}   ·   {}", self.w.symbol, interval(m)),
+                label,
                 id: &key,
                 style: self.w.style,
                 overlay: &self.w.overlay,
@@ -556,8 +588,9 @@ impl App {
                 } else {
                     None
                 },
-                account: if self.replay.is_some()
-                    || matches!(self.panel, Panel::Paper | Panel::Journal)
+                account: if primary
+                    && (self.replay.is_some()
+                        || matches!(self.panel, Panel::Paper | Panel::Journal))
                 {
                     let mode = if self.replay.is_some() {
                         "Replay"
@@ -582,11 +615,15 @@ impl App {
                     .w
                     .alerts
                     .iter()
-                    .find(|a| a.symbol == key && !a.triggered)
+                    .find(|a| primary && a.symbol == key && !a.triggered)
                     .map(|a| a.price),
             };
             let reply = chart.show(ui, r, i, &mut self.view[i], t);
-            if reply.clicked {
+            if reply.navigated && self.w.sync_time {
+                self.driver = i;
+                ui.ctx().request_repaint();
+            }
+            if reply.clicked || reply.navigated {
                 focus = Some(i)
             }
             if let Some(d) = reply.drawing {
@@ -595,8 +632,12 @@ impl App {
                 self.tool = 0
             }
             if let Some(v) = reply.level {
-                self.level = v;
-                self.panel = Panel::Alerts
+                if primary {
+                    self.level = v;
+                    self.panel = Panel::Alerts;
+                } else {
+                    self.notice = format!("Open {symbol} in chart 1 to create price alerts.");
+                }
             }
             hover = hover.or(reply.cross);
         }
@@ -644,6 +685,7 @@ impl eframe::App for App {
             self.hold_seek = false;
         }
         self.events(ctx);
+        self.market_events(ctx);
         if self.watch_script {
             ctx.request_repaint_after(Duration::from_secs(1));
             if self.checked.elapsed().as_secs() >= 1 {
@@ -703,7 +745,7 @@ impl eframe::App for App {
             }
             ctx.request_repaint_after(Duration::from_millis(40));
         }
-        if self.script_on && !self.bars.is_empty() && self.job.is_none() && self.script_dirty {
+        if self.script_on && self.job.is_none() && self.script_dirty {
             if self.ran.elapsed().as_millis() > 250 {
                 self.run()
             } else {

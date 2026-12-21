@@ -99,13 +99,14 @@ fn date(s: &str) -> Result<i64> {
         .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis())
         .map_err(|e| e.to_string())
 }
-pub async fn history(c: &reqwest::Client, venue: Venue, s: &str) -> Result<Vec<Bar>> {
-    if s.is_empty()
-        || s.len() > 32
-        || !s
-            .bytes()
+pub fn valid_ticker(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.bytes()
             .all(|x| x.is_ascii_alphanumeric() || b"./_-".contains(&x))
-    {
+}
+pub async fn history(c: &reqwest::Client, venue: Venue, s: &str) -> Result<Vec<Bar>> {
+    if !valid_ticker(s) {
         return Err("Check symbol".into());
     }
     let mut bars = vec![];
@@ -303,7 +304,7 @@ pub async fn snapshot(c: &reqwest::Client, tx: &Tx, s: &str) -> Result<()> {
     }
     Ok(())
 }
-fn stream_url(symbol: &str, watch: &[String]) -> Result<String> {
+fn stream_url(symbol: &str, watch: Option<&[String]>) -> Result<String> {
     fn valid(s: &str) -> bool {
         !s.is_empty() && s.len() <= 32 && s.bytes().all(|x| x.is_ascii_alphanumeric() || x == b'_')
     }
@@ -311,6 +312,11 @@ fn stream_url(symbol: &str, watch: &[String]) -> Result<String> {
         return Err("Invalid Binance symbol".into());
     }
     let k = symbol.to_ascii_lowercase();
+    let Some(watch) = watch else {
+        return Ok(format!(
+            "https://data-stream.binance.vision/stream?streams={k}@kline_1m"
+        ));
+    };
     let mut streams = vec![
         format!("{k}@kline_1m"),
         format!("{k}@aggTrade"),
@@ -381,7 +387,7 @@ async fn upgrade(
         .max_frame_size(Some(1024 * 1024));
     Ok(tokio_tungstenite::WebSocketStream::from_raw_socket(io, Role::Client, Some(config)).await)
 }
-async fn stream(tx: &Tx, s: &str, watch: &[String]) -> Result<()> {
+async fn stream(tx: &Tx, s: &str, watch: Option<&[String]>) -> Result<()> {
     let url = stream_url(s, watch)?;
     let http = reqwest::Client::builder()
         .http1_only()
@@ -428,7 +434,7 @@ async fn stream_to(tx: &Tx, http: &reqwest::Client, url: &str) -> Result<()> {
 pub fn stream_check() -> Feed {
     let (tx, rx) = sync_channel(4096);
     let job = tokio::spawn(async move {
-        if let Err(e) = stream(&tx, "BTCUSDT", &["ETHUSDT".into()]).await {
+        if let Err(e) = stream(&tx, "BTCUSDT", Some(&["ETHUSDT".into()])).await {
             let _ = tx.try_send(Event::Status(e));
         }
     });
@@ -440,7 +446,7 @@ pub fn client() -> reqwest::Client {
         .build()
         .unwrap()
 }
-pub fn start(venue: Venue, s: String, watch: Vec<String>) -> Feed {
+pub fn start(venue: Venue, s: String, watch: Option<Vec<String>>) -> Feed {
     let (tx, rx) = sync_channel(4096);
     let job = tokio::spawn(async move {
         let c = client();
@@ -454,7 +460,13 @@ pub fn start(venue: Venue, s: String, watch: Vec<String>) -> Feed {
                     }
                     if venue == Venue::Binance {
                         let _ = tx.try_send(Event::Status("Snapshot • Connecting stream".into()));
-                        let err = stream(&tx, &s, &watch).await.unwrap_err();
+                        let err = stream(&tx, &s, watch.as_deref()).await.unwrap_err();
+                        if watch.is_none() {
+                            let _ = tx.try_send(Event::Status(format!("{err} • Retrying")));
+                            sleep(Duration::from_secs(delay)).await;
+                            delay = (delay * 2).min(90);
+                            continue;
+                        }
                         let _ = tx.try_send(Event::Status(format!("{err} • Getting snapshot")));
                         let mut error = None;
                         for _ in 0..6 {
@@ -519,11 +531,16 @@ mod socket_tests {
     #[test]
     fn subscriptions_are_bounded_and_cannot_inject_streams() {
         let watch = ["ETHUSDT", "ethusdt", "BTC/USDT", "?x", "A@aggTrade", ""].map(String::from);
-        let url = stream_url("BTCUSDT", &watch).unwrap();
+        let url = stream_url("BTCUSDT", Some(&watch)).unwrap();
         assert!(
             url.ends_with("btcusdt@kline_1m/btcusdt@aggTrade/btcusdt@depth20/ethusdt@miniTicker")
         );
-        assert!(stream_url("bad?query", &[]).is_err());
+        assert!(stream_url("bad?query", None).is_err());
+        assert!(
+            stream_url("ETHUSDT", None)
+                .unwrap()
+                .ends_with("streams=ethusdt@kline_1m")
+        );
     }
 
     #[tokio::test]

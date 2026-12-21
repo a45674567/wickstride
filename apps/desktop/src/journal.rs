@@ -24,12 +24,18 @@ pub struct Review {
 impl App {
     pub fn snapshot(&self) -> Capture {
         let id = self.w.key();
-        let minute = self.minutes();
+        let primary = self.w.pane(self.active) == self.w.symbol;
+        let minute = if primary {
+            self.minutes()
+        } else {
+            self.w.intervals[0]
+        };
         let mut b = aggregate(self.visible(), minute);
         let start = b.len().saturating_sub(2000);
         let flow =
             self.replay.is_none() && matches!(self.status.as_str(), "Streaming" | "Polling • 5s");
-        let script = if start == 0
+        let script = if primary
+            && start == 0
             && !self.script_dirty
             && self.job.is_none()
             && self.w.style != Style::Renko

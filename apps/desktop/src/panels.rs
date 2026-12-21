@@ -35,6 +35,12 @@ impl App {
             "{} — Wickstride",
             self.w.symbol
         )));
+        let target = if self.panel == Panel::Compare {
+            0
+        } else {
+            self.active
+        };
+        let ticker = self.w.pane(target).to_owned();
         TopBottomPanel::top("toolbar")
             .frame(
                 Frame::NONE
@@ -45,18 +51,14 @@ impl App {
                 let compact = ui.available_width() < 1060.;
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .button(
-                            RichText::new(format!("{}  ", self.w.symbol))
-                                .strong()
-                                .size(15.),
-                        )
+                        .button(RichText::new(format!("{ticker}  ")).strong().size(15.))
                         .on_hover_text("Find a symbol or command  ·  Ctrl / Cmd K")
                         .clicked()
                     {
                         self.search = true;
                         self.query.clear()
                     }
-                    if !compact && let Some(bar) = self.visible().last() {
+                    if !compact && let Some(bar) = self.pane_data(target).last() {
                         ui.label(RichText::new(price(bar.c)).monospace().size(15.).strong());
                     }
                     ui.separator();
@@ -95,6 +97,14 @@ impl App {
                         },
                     );
                     if self.minutes() != interval0 {
+                        self.view[self.active].offset = 0.;
+                        if self.w.sync_time && self.driver == self.active {
+                            self.driver = if self.active == 0 && self.w.layout != 0 {
+                                1
+                            } else {
+                                0
+                            };
+                        }
                         self.invalidate();
                     }
                     if self.panel != Panel::Compare {
@@ -163,6 +173,7 @@ impl App {
                                             if resp.on_hover_text(layouts::PRESETS[i].0).clicked() {
                                                 self.w.layout = i;
                                                 self.active = 0;
+                                                self.driver = 0;
                                                 self.invalidate();
                                                 ui.close_menu();
                                             }
@@ -215,7 +226,14 @@ impl App {
                             self.panel = if selected { Panel::Chart } else { *p }
                         }
                     }
-                    let status = format!("{:?}   ·   {}", self.w.venue, self.status);
+                    let status = if self.w.layout != 0 && self.panel != Panel::Compare {
+                        format!(
+                            "{:?}   ·   {}   ·   {}",
+                            self.w.venue, self.w.symbol, self.status
+                        )
+                    } else {
+                        format!("{:?}   ·   {}", self.w.venue, self.status)
+                    };
                     let text = RichText::new(&status).color(if self.status == "Streaming" {
                         t.up
                     } else {
@@ -236,6 +254,7 @@ impl App {
                         },
                     );
                 });
+                self.pane_controls(ui, t);
                 if let Some(mut n) = self.replay {
                     ui.horizontal_wrapped(|ui| {
                         if ui
@@ -287,7 +306,14 @@ impl App {
                 }
                 if self.script_on {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(t.accent, format!("Pine   /   {}", self.w.script));
+                        ui.colored_label(
+                            t.accent,
+                            format!(
+                                "Pine   /   {}   /   {}",
+                                self.w.pane(self.active),
+                                self.w.script
+                            ),
+                        );
                         if !self.script_error.is_empty() {
                             ui.colored_label(t.down, &self.script_error);
                         }
@@ -353,7 +379,12 @@ impl App {
                         let (r, resp) =
                             ui.allocate_exact_size(vec2(ui.available_width(), 39.), Sense::click());
                         let p = ui.painter();
-                        let active = s == self.w.symbol;
+                        let active = s
+                            == self.w.pane(if self.panel == Panel::Compare {
+                                0
+                            } else {
+                                self.active
+                            });
                         resp.widget_info(|| {
                             WidgetInfo::selected(
                                 WidgetType::SelectableLabel,
@@ -420,11 +451,11 @@ impl App {
                             );
                         }
                         if resp.clicked() {
-                            self.switch(s.clone())
+                            self.change_symbol(s.clone())
                         }
                         resp.context_menu(|ui| {
                             if self.w.venue != Venue::File
-                                && !active
+                                && s != self.w.symbol
                                 && ui.button("Compare with chart").clicked()
                             {
                                 self.panel = Panel::Compare;
@@ -732,10 +763,7 @@ impl App {
                         if !self.w.watch.contains(s) && self.w.watch.len() < 100 {
                             self.w.watch.push(s.clone())
                         }
-                        if self.w.venue == Venue::File {
-                            self.w.venue = Venue::Demo
-                        }
-                        self.switch(s.clone());
+                        self.change_symbol(s.clone());
                         self.search = false;
                         break;
                     }
@@ -822,6 +850,7 @@ impl App {
                 )
                 .clicked()
             {
+                self.active = 0;
                 self.w.symbol = self.symbol.trim().to_uppercase();
                 self.w.venue = self.venue;
                 self.w.intervals = Workspace::default().intervals;
@@ -894,8 +923,12 @@ impl App {
             if ui.button("Export CSV").clicked() {
                 self.notice = match std::fs::File::create_new(&self.path)
                     .map_err(|e| e.to_string())
-                    .and_then(|f| engine::write_csv(f, &aggregate(self.visible(), self.minutes())))
-                {
+                    .and_then(|f| {
+                        engine::write_csv(
+                            f,
+                            &aggregate(self.pane_data(self.active), self.minutes()),
+                        )
+                    }) {
                     Ok(()) => "Saved chart bars".into(),
                     Err(e) => e.to_string(),
                 }
@@ -997,8 +1030,9 @@ impl App {
             ui.colored_label(
                 t.muted,
                 format!(
-                    "{} source bars   ·   UTC   ·   Local simulation",
-                    self.visible().len()
+                    "{}   ·   {} source bars   ·   UTC   ·   Local simulation",
+                    self.w.pane(self.active),
+                    self.pane_data(self.active).len()
                 ),
             );
         });
@@ -1068,7 +1102,7 @@ impl App {
             "Equity   ·   Ratios assume a 24/7 market, zero risk-free rate",
         );
         let mut seek = None;
-        let bars = aggregate(self.visible(), self.minutes());
+        let bars = aggregate(self.pane_data(self.active), self.minutes());
         ScrollArea::horizontal().show(ui, |ui| {
             Grid::new("strategy fills")
                 .striped(true)

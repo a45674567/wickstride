@@ -122,3 +122,117 @@ fn malformed_or_unsupported_code_is_rejected() {
         assert!(!err.contains("evaluation failed"), "{expr}: {err}");
     }
 }
+
+#[test]
+fn event_history_is_zero_based_and_per_call_site() {
+    let r = custom(
+        "indicator('Events')
+hit = bar_index % 3 == 1
+plot(ta.barssince(hit))
+plot(ta.valuewhen(hit, bar_index, 0))
+plot(ta.valuewhen(condition=hit, source=bar_index, occurrence=1))
+plot(ta.valuewhen(bar_index == 0, 100, 0))",
+    );
+    assert_eq!(
+        r.plots[0].values[..5],
+        [None, Some(0.), Some(1.), Some(2.), Some(0.)]
+    );
+    assert_eq!(r.plots[1].values[5], Some(4.));
+    assert_eq!(r.plots[2].values[3], None);
+    assert_eq!(r.plots[2].values[7], Some(4.));
+    assert_eq!(r.plots[3].values[9], Some(100.));
+}
+#[test]
+fn rolling_statistics_match_hand_calculations() {
+    let r = custom(
+        "indicator('Stats')
+x=bar_index
+plot(ta.median(x,4))
+plot(ta.percentile_linear_interpolation(x,4,25))
+plot(ta.percentile_nearest_rank(x,4,25))
+plot(ta.variance(x,4))
+plot(ta.variance(x,4,false))
+plot(ta.range(x,4))
+plot(ta.rising(x,2) ? 1 : 0)
+plot(ta.falling(-x,2) ? 1 : 0)
+plot(ta.swma(x))
+plot(ta.cci(x,4))
+plot(ta.cmo(x,4))
+plot(ta.hma(x,4))
+plot(ta.bbw(x,4,2))",
+    );
+    for (i, expected) in [
+        7.5,
+        6.75,
+        6.,
+        1.25,
+        5. / 3.,
+        3.,
+        1.,
+        1.,
+        7.5,
+        100.,
+        100.,
+        9.,
+        4. * 1.25_f64.sqrt() / 7.5,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(
+            (r.plots[i].values[9].unwrap() - expected).abs() < 1e-8,
+            "plot {i} {:?}",
+            r.plots[i]
+        );
+    }
+    assert_eq!(r.plots[1].values[2], None);
+}
+#[test]
+fn timeframe_anchors_inputs_and_math() {
+    let r = custom(
+        "indicator('Time')
+tf=input.timeframe('5')
+plot(timeframe.change(tf) ? 1 : 0)
+plot(timeframe.in_seconds())
+plot(timeframe.in_seconds('2W'))
+plot(time_close - time)
+plot(math.sin(math.pi/2) + math.log10(100) + math.todegrees(math.atan(1)))
+plot(timeframe.isintraday ? 1 : 0)",
+    );
+    assert_eq!(r.plots[0].values[4..7], [Some(0.), Some(1.), Some(0.)]);
+    for (i, expected) in [60., 1209600., 60000., 48., 1.].iter().enumerate() {
+        assert!((r.plots[i + 1].values[3].unwrap() - expected).abs() < 1e-8);
+    }
+    for expr in [
+        "timeframe.change('0')",
+        "ta.valuewhen(true,close,-1)",
+        "ta.percentile_nearest_rank(close,2,110)",
+    ] {
+        assert!(
+            pine::run(
+                &format!("indicator('bad')\nplot({expr})"),
+                &sample("X", 4),
+                "X",
+                1,
+                true
+            )
+            .is_err()
+        );
+    }
+}
+#[test]
+fn expressions_keep_scoped_history_including_warmup() {
+    let r = custom(
+        "indicator('Indexed expressions')
+previous(x) =>
+    ta.sma(x, 2)[1]
+plot(previous(bar_index))
+plot(previous(bar_index*3))
+plot((bar_index+7)[2])
+plot(ta.ema(close, 3)[0])",
+    );
+    assert_eq!(r.plots[0].values[..3], [None, None, Some(0.5)]);
+    assert_eq!(r.plots[1].values[2], Some(1.5));
+    assert_eq!(r.plots[2].values[2], Some(7.));
+    assert!(r.plots[3].values[2].is_some());
+}

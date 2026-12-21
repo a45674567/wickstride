@@ -121,7 +121,7 @@ impl App {
     pub fn lab(&mut self, ui: &mut Ui, t: Theme) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Test nine EMA pairs").clicked() {
-                let b = aggregate(self.visible(), self.minutes());
+                let b = aggregate(self.pane_data(self.active), self.minutes());
                 self.lab = Some(research::study(
                     &b,
                     self.w.fee + self.w.slippage,

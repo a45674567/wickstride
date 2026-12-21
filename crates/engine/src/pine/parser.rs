@@ -21,6 +21,7 @@ pub enum Expr {
     Literal(Value),
     Name(String),
     At(String, Box<Expr>),
+    SeriesAt(usize, Box<Expr>, Box<Expr>),
     Unary(String, Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     Choose(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -179,11 +180,14 @@ impl Cursor<'_> {
                 continue;
             }
             if self.eat("[") {
-                let Expr::Name(name) = lhs else {
-                    return Err("Assign a series before indexing".into());
+                let offset = Box::new(self.expr(0, depth + 1)?);
+                lhs = if let Expr::Name(name) = lhs {
+                    self.histories.insert(name.clone());
+                    Expr::At(name, offset)
+                } else {
+                    *self.next_id += 1;
+                    Expr::SeriesAt(*self.next_id, Box::new(lhs), offset)
                 };
-                self.histories.insert(name.clone());
-                lhs = Expr::At(name, Box::new(self.expr(0, depth + 1)?));
                 self.expect("]")?;
                 continue;
             }

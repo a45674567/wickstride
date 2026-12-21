@@ -8,15 +8,25 @@ Native Rust desktop charts, order flow and local strategy research. Runs offline
 
 ## Start
 
-Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 4 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
+Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 5 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
 
 1. The initial chart uses deterministic **Demo** prices. Select the data source at the top to load Binance spot BTCUSDT, or choose another source. Binance spot uses public REST history and a WebSocket feed. **Streaming** appears only after stream activity. The WebSocket handshake uses the HTTPS client’s proxy and trust settings. If the stream fails, the app polls HTTPS trades and depth every five seconds and retries the socket after six successful snapshots. Polling may miss trades and price crossings.
-2. Scroll to zoom under the pointer. Drag to pan. Double-click or press Home to reset. Choose Layout for 41 multi-chart presets. Click a chart to change its interval. Layouts share a symbol and crosshair. Drag with a drawing tool to place an annotation. Ctrl or Cmd Z undoes a drawing. Add Shift to redo.
+2. Scroll to zoom under the pointer. Drag to pan. Double-click or press Home to reset. Choose Layout for 41 multi-chart presets. Click a chart to change its interval. Select a secondary chart and choose its symbol from the watchlist. Drag with a drawing tool to place an annotation. Ctrl or Cmd Z undoes a drawing. Add Shift to redo.
 3. Press Ctrl or Cmd K to find a symbol or command. Use a venue-specific ticker. Switching from a CSV via search opens Demo. Right-click a watchlist item to remove it.
 4. Press R for replay. Step with left and right arrows or use Space to play and pause. The slider counts source bars. Each interval is reconstructed from the visible prefix. Returning to the feed reconnects.
 5. Choose Pine editor and Run on chart. Select Strategy tester for equity, trades and drawdown. Use any of the three strat_ scripts to test. Script code is local. The built-in Rust runtime interprets a subset of Pine v5 and v6 syntax. Use trusted scripts only. See [supported features and limits](docs/PINE.md).
 6. Select Paper trading or press Ctrl or Cmd P to simulate long-only orders with adjustable slippage and fees. Journal records notes and tags per fill. Replay and paper balances are separate per data source and symbol. Snapshot opens a separate window with up to 2,000 recorded chart bars, annotations, available Pine output and the most recent depth snapshot. Account values use quote units, with no leverage, lot sizing or contract multipliers.
 7. Open Workspace → Settings to change zoom, contrast and appearance or export a workspace. Local SQLite data includes notes, scripts and trade history. Exported JSON includes notes and script text. Inspect it before sharing.
+
+## Independent charts
+
+Choose **Layout** and select a grid. Click a secondary chart, then select a watchlist row or use **Change symbol**. Press Ctrl or Cmd K to search. Each of the eight chart slots can show its own symbol and interval. Secondary slots initially track chart 1. **Follow primary** restores that behavior. The workspace remembers your assignments, intervals and link setting. Changing providers clears secondary assignments.
+
+![BTC, SOL and ETH on linked five-, fifteen- and thirty-minute charts](docs/panes.png)
+
+- **Link time** synchronizes pan, zoom and reset by UTC range on time-based charts. Drag any chart or scroll over it to lead the group. Each pane shows available candles that overlap the range. Endpoints can differ by a partial interval. Renko uses independent navigation. Crosshairs still follow time.
+- Chart 1 controls paper orders, price alerts, order flow, the replay clock and the comparison base. Pane selection controls Pine, the strategy tester, Research and chart CSV export. Drawings belong to the provider and ticker. Replaying clips each market at the primary source timestamp before aggregation. Load network symbols before entering replay.
+- Panes share one provider. Demo operates offline. Binance spot uses a candle stream for each distinct secondary ticker. Other online sources refresh snapshots on the provider schedule. Additional markets can count against API limits and incur provider fees. Local CSV and Databento history use one base file across the layout. Use Compare to overlay additional CSVs.
 
 ## Compare markets
 
@@ -24,10 +34,14 @@ Select **Compare** beside Chart. In Demo, ETHUSDT appears alongside BTCUSDT auto
 
 ![BTC, ETH and SOL returns on the same simulated bars](docs/compare.png)
 
-- Choose up to three peers. The active chart stays the base. Compare uses its interval and a window of 50 to 2,000 shared bars. Hover to inspect, click to pin, step through points with Up and Down, and select **Latest** to clear the pin.
+- Choose up to three peers. Chart 1 stays the base. Compare uses its interval and a window of 50 to 2,000 shared bars. Hover to inspect, click to pin, step through points with Up and Down, and select **Latest** to clear the pin.
 - **Return** starts at zero on the first displayed close. **Drawdown** measures the drop from each series' own highest close since then. **vs. base** subtracts the base return in percentage points. Max drawdown and Pearson correlation of consecutive simple returns use the entire displayed window. A dash indicates an undefined or inapplicable correlation.
 - Only identical UTC source timestamps participate. The last match in each chart interval is used, including a partial replay interval. Rewinding removes later observations before aggregation. Shared observations are evenly spaced, so missing periods are compressed. Values require positive closes. Use CSV files with matching bar durations and timestamp conventions. The app checks the shortest observed spacing in whole minutes, which can be affected by gaps.
-- Comparisons use the same provider as the chart. Network peers are snapshots. Adding one makes a history request, and **Refresh peers** makes one per peer. The newest source bar from each network feed is excluded because it may be unfinished. Check the displayed UTC range for freshness. Provider fees and limits apply. Peer selections last until you close the app or change the base data. They do not change Pine or simulated orders.
+- Comparisons use the same provider as the chart. Network peers are snapshots. Adding one makes a history request, and **Refresh peers** makes one per peer. The newest source bar from each network feed is excluded because it may be unfinished. Check the displayed UTC range for freshness. Provider fees and limits apply. Use **Saved sets** to keep a selection across sessions.
+
+### Saved comparison sets
+
+In **Compare → Saved sets**, name the current comparison and choose **Save set**. Open, update or delete it from the same menu. **Open set** restores the provider, base symbol, peer list, interval, display mode and window size. It reloads peer data, which can issue provider requests. Exit replay before opening a set with a different base. Sets live in the local SQLite database and are excluded from workspace exports. File sets use the cached base dataset and the saved paths of peer CSVs. Keep those files in place.
 
 ## Replay orders
 
