@@ -18,8 +18,14 @@ def package(src, target, out):
     folder = "Wickstride.app/Contents/MacOS/" if mac else ""
     ext = ".exe" if target == "windows-x64" else ""
     commands = {folder + "wickstride" + ext}
+    if mac:
+        commands.add(folder+"WickstrideNative")
+    elif ext:
+        commands.add("Wickstride.Native.exe")
     required = commands | {"LICENSE", "OpenBar-LICENSE", "README.md",
                            "THIRD_PARTY.md", "DEPENDENCY-LICENSES.txt", "DEPENDENCIES.txt", "OFL.txt"}
+    if ext:
+        required.update({"DOTNET-LICENSE.txt","DOTNET-NOTICES.txt"})
     if mac:
         required.update(["Wickstride.app/Contents/Info.plist",
                          "Wickstride.app/Contents/_CodeSignature/CodeResources"])

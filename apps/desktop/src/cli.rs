@@ -8,6 +8,7 @@ use std::{
 
 const HELP: &str = "Usage: wickstride [OPTION]
        wickstride --backtest [--json] [-o FILE] [--] DATA.csv STRATEGY.pine
+       wickstride --chart-data SOURCE SYMBOL MINUTES
        wickstride --compare [--json] [-o FILE] [--] BASE.csv PEER.csv [PEER.csv ...]
 
 Launch the desktop with no arguments.
@@ -19,6 +20,7 @@ Launch the desktop with no arguments.
       --compare          compare 2 to 4 CSVs on matching timestamps
       --json             include full series or backtest results as JSON
   -o, --output=FILE      write results to a new file (default stdout)
+      --chart-data       emit a chart snapshot and indicators as JSON
       --quotes           request recent BTCUSDT bars
       --snapshot-check   check public trades, depth and candles
       --stream-check     check Binance WebSocket connectivity
@@ -68,6 +70,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
                 | "--verify"
                 | "--backtest"
                 | "--compare"
+                | "--chart-data"
                 | "--quotes"
                 | "--snapshot-check"
                 | "--stream-check"
@@ -91,6 +94,10 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
             || opts.files.iter().filter(|f| f.as_os_str() == "-").count() > 1
         {
             return Err("supply 2 to 4 CSVs with at most one input from stdin".into());
+        }
+    } else if opts.command == "--chart-data" {
+        if opts.files.len() != 3 || opts.output.is_some() || opts.json {
+            return Err("supply SOURCE SYMBOL MINUTES for --chart-data".into());
         }
     } else if opts.command.is_empty()
         || opts.json
@@ -194,6 +201,7 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
         ),
         "--backtest" => return backtest(opts),
         "--compare" => return compare_files(opts),
+        "--chart-data" => return chart_data(&opts.files).await,
         "--verify" => return pine::verify(),
         "--snapshot-check" => {
             let (tx, rx) = std::sync::mpsc::sync_channel(512);
@@ -251,6 +259,48 @@ pub async fn run(args: Vec<OsString>) -> Result<(), String> {
         _ => unreachable!(),
     }
     Ok(())
+}
+
+// One request per refresh. Native UIs read stdout via a pipe, without a server
+// or shell. Replay uses only these causal, per-bar studies.
+async fn chart_data(args: &[PathBuf]) -> Result<(), String> {
+    let venue = match args[0].to_str() {
+        Some("Demo") => Venue::Demo,
+        Some("Binance") => Venue::Binance,
+        Some("Kraken") => Venue::Kraken,
+        Some("Bybit") => Venue::Bybit,
+        Some("Futures") => Venue::Futures,
+        Some("Frankfurter") => Venue::Frankfurter,
+        Some("Alpaca") => Venue::Alpaca,
+        Some("TwelveData") => Venue::TwelveData,
+        _ => return Err("Unknown chart provider".into()),
+    };
+    let symbol = args[1]
+        .to_str()
+        .ok_or("Expected a ticker")?
+        .to_ascii_uppercase();
+    let minutes = args[2]
+        .to_str()
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|m| (venue.minutes()..=43200).contains(m))
+        .ok_or("Interval outside source range")?;
+    let data = feed::history(&feed::client(), venue, &symbol).await?;
+    let candles = aggregate(&data, minutes);
+    let closes = candles.iter().map(|b| b.c).collect::<Vec<_>>();
+    let ema = analysis::ema(&closes, 20);
+    let sma = analysis::sma(&closes, 50);
+    let rsi = analysis::rsi(&closes, 14);
+    let rows = candles
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            serde_json::json!({
+                "time":b.t,"open":b.o,"high":b.h,"low":b.l,"close":b.c,"volume":b.v,
+                "ema":ema[i],"sma":sma[i],"rsi":rsi[i]
+            })
+        })
+        .collect::<Vec<_>>();
+    write_report(None,serde_json::json!({"version":1,"symbol":symbol,"minutes":minutes,"source":venue,"bars":rows}).to_string())
 }
 
 #[cfg(test)]

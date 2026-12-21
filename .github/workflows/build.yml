@@ -26,9 +26,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: '10.0.x'
+      - run: python tools/native.py
       - run: rustup update stable
       - run: cargo fmt --all -- --check
-      - run: python tools/package.py
+      - run: python tools/package.py --native-built
       - uses: actions/upload-artifact@v4
         with:
           name: wickstride-${{ matrix.target }}

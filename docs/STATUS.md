@@ -4,6 +4,7 @@ This is a pre-release of the Rust desktop application. The first stable release 
 
 ## Available in the alpha
 
+- SwiftUI on macOS and WPF with the system Fluent theme on Windows provide native watchlists, snapshot charts, studies, interval controls and candle replay.
 - Native wgpu charts, eight price styles, up to eight symbols per layout, optional linked UTC navigation, linked crosshair, selectable intervals, visible-range volume estimate, and 17 annotation modes.
 - Watchlist screening, walk-forward EMA experiments, public market snapshots, manual Databento CME history, optional environment-keyed providers, Binance spot streaming, SQLite persistence, CSV, notes and workspace import/export.
 - Proxy-aware Binance WebSocket upgrade, automatic ping replies, bounded subscriptions and a standalone socket connectivity check.
@@ -12,9 +13,11 @@ This is a pre-release of the Rust desktop application. The first stable release 
 - Compare up to four symbols on shared UTC bars, including replay, drawdown, differences in return, correlation, named local comparison sets and offline CSV reports.
 - Paper accounts, manual journal, strategy results, replay and local price-crossing alerts.
 - Replay limit orders, stops and paired exits, a position exposure cap, fill-ledger checks, execution markers and JSON backtest output.
-- GNOME-inspired Linux colors, adaptive navigation and keyboard shortcuts. The renderer is egui and wgpu across platforms.
+- GNOME-inspired Linux colors, adaptive navigation and keyboard shortcuts. The full workspace uses egui and wgpu across platforms.
 
 ## Limitations and next milestones
+
+- The native clients keep separate favorites and request manual snapshots. Streaming, native multi-chart layouts and native Pine editing remain open. Full Workspace opens the Rust desktop for these features.
 
 - The Rust interpreter supports a subset of Pine. Multi-symbol script feeds, full plotting styles, independent TradingView parity checks and untrusted-code hardening remain open. Some plot decorations and script-specific colors are omitted. Re-running a script recomputes the visible history.
 - Layouts use a single provider. File layouts share one dataset. Linked time ranges require time bars. Compare is a separate view with manually refreshed peer snapshots. Cross-provider comparisons, free docking, independent monitor windows, watchlist groups, full screening and configurable shortcuts remain open. The volume profile assigns a candle's volume to its close. Renko uses a fixed 0.1% of the first price per brick. Drawing controls are basic. Risk boxes show a fixed 2-to-1 ratio.
