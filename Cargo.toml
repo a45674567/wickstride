@@ -1,9 +1,10 @@
 [workspace]
-members = ["apps/desktop", "crates/engine"]
+members = ["crates/engine", "apps/desktop", "tools"]
+default-members = ["crates/engine", "apps/desktop"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 edition = "2024"
 license = "MIT"
 

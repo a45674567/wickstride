@@ -24,9 +24,9 @@ The runtime reads only the supplied source, bars and market metadata. Scripts ha
 
 ## Native chart interface
 
-The SwiftUI and WPF clients send one JSON document on stdin to `wickstride --chart-study`. Include `symbol`, `minutes`, `closed` (whether the final bar is confirmed), `range` (visible bar count from 1 to 3000) and `bars` (the full primary prefix through the cursor). Optional fields are `script` (source text) and `peers` (up to three arrays of candles at the same interval). Use the candle objects from `--chart-data` with ascending, unique UTC timestamps. Limit each series to 3000 candles and the entire request to 8 MB. No market data is fetched during evaluation.
+For command-line integrations, send one JSON document on stdin to `wickstride --chart-study`. Include `symbol`, `minutes`, `closed` (whether the final bar is confirmed), `range` (visible bar count from 1 to 3000) and `bars` (the full primary prefix through the cursor). Optional fields are `script` (source text) and `peers` (up to three arrays of candles at the same interval). Use the candle objects from `--chart-data` with ascending, unique UTC timestamps. Limit each series to 3000 candles and the entire request to 8 MB. No market data is fetched during evaluation.
 
-Version 1 returns a summary and lines with a kind, label and visible values. Peer lines precede Pine lines. The kinds are `peer` for rebased comparisons, `plot` for price overlays and `panel` for a separate vertical scale. Null values indicate a gap or unavailable calculation. Pine diagnostics appear in the summary so a valid comparison can remain visible. The native clients start a Rust child process for each evaluation and never automatically run saved drafts at startup.
+Version 1 returns a summary and lines with a kind, label and visible values. Peer lines precede Pine lines. The kinds are `peer` for rebased comparisons, `plot` for price overlays and `panel` for a separate vertical scale. Null values indicate a gap or unavailable calculation. Pine diagnostics appear in the summary so a valid comparison can remain visible. The desktop calls the Rust evaluator directly on a worker thread. Saved drafts stay paused at startup.
 
 ## Verification
 

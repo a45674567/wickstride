@@ -8,7 +8,7 @@ pub struct Market {
     status: String,
 }
 impl Market {
-    fn open(venue: Venue, symbol: &str, replay: bool) -> Self {
+    fn open(venue: Venue, symbol: &str, replay: bool, manual: bool) -> Self {
         if venue == Venue::Demo {
             return Self {
                 feed: None,
@@ -17,7 +17,13 @@ impl Market {
             };
         }
         Self {
-            feed: (!replay).then(|| feed::start(venue, symbol.into(), None)),
+            feed: (!replay).then(|| {
+                if manual {
+                    feed::once(venue, symbol.into())
+                } else {
+                    feed::start(venue, symbol.into(), None)
+                }
+            }),
             bars: vec![],
             status: "Connecting…".into(),
         }
@@ -37,7 +43,7 @@ impl Market {
                 }
                 Tick::Candle(b) => {
                     if let Some(last) = self.bars.last_mut() {
-                        if last.t > b.t {
+                        if last.t > b.t || (last.t == b.t && last.v > b.v) {
                             continue;
                         }
                         if last.t == b.t {
@@ -52,6 +58,9 @@ impl Market {
                 Tick::Status(s) => self.status = s,
                 _ => {}
             }
+        }
+        if self.status.starts_with("Snapshot ·") || self.status.starts_with("Snapshot failed") {
+            self.feed = None;
         }
         if self.bars.len() > 100000 {
             self.bars.drain(..self.bars.len() - 100000);
@@ -100,20 +109,46 @@ impl App {
             .get(self.w.pane(i))
             .map_or("Connecting…", |m| m.status.as_str())
     }
+    pub fn chart_returns(&self) -> Option<linked::Returns<'_>> {
+        if self.w.returns.is_empty() || matches!(self.w.style, Style::Renko | Style::Heikin) {
+            return None;
+        }
+        let peers = self
+            .w
+            .returns
+            .iter()
+            .map(|name| {
+                let bars = self
+                    .markets
+                    .get(name)
+                    .map_or(&[][..], |m| m.bars.as_slice());
+                (name.as_str(), bars)
+            })
+            .collect();
+        Some(linked::Returns {
+            primary: self.visible(),
+            peers,
+            minutes: self.w.intervals[0],
+        })
+    }
     pub fn market_events(&mut self, ctx: &Context) {
         let n = layouts::tiles(self.w.layout).len();
         let w = &self.w;
+        let wanted = || {
+            (1..n)
+                .map(|i| w.pane(i))
+                .chain(w.returns.iter().map(String::as_str))
+        };
         // Keep already-loaded histories frozen in replay, even if a pane is hidden.
         if self.replay.is_none() {
             self.markets
-                .retain(|s, _| (1..n).any(|i| w.pane(i) == s && w.symbol != *s));
+                .retain(|s, _| wanted().any(|symbol| symbol == s && w.symbol != *s));
         }
-        for i in 1..n {
-            let symbol = w.pane(i);
+        for symbol in wanted() {
             if symbol != w.symbol && !self.markets.contains_key(symbol) {
                 self.markets.insert(
                     symbol.to_owned(),
-                    Market::open(w.venue, symbol, self.replay.is_some()),
+                    Market::open(w.venue, symbol, self.replay.is_some(), w.manual_refresh),
                 );
             }
         }
@@ -148,6 +183,16 @@ impl App {
         {
             self.notice = "Exit replay to load another market.".into();
             return;
+        }
+        let old = self.w.pane(self.active).to_owned();
+        if let Some(index) = self.w.returns.iter().position(|name| *name == old) {
+            if s == self.w.symbol || self.w.returns.contains(&s) {
+                if s != old {
+                    self.w.returns.remove(index);
+                }
+            } else {
+                self.w.returns[index] = s.clone();
+            }
         }
         self.w.pane_symbols[self.active - 1] = Some(s);
         self.view[self.active] = Default::default();
@@ -196,6 +241,15 @@ impl App {
                 .changed()
             {
                 self.driver = self.active;
+            }
+            if ui
+                .checkbox(&mut self.w.link_intervals, "Link intervals")
+                .changed()
+                && self.w.link_intervals
+            {
+                self.w.intervals = [self.minutes(); 8];
+                self.driver = self.active;
+                self.invalidate();
             }
             if ui.button("Reset view").clicked() {
                 self.reset_view();

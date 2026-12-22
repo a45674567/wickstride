@@ -23,6 +23,11 @@ pub struct Workspace {
     pub pane_symbols: [Option<String>; 7],
     pub pane_venue: Venue,
     pub sync_time: bool,
+    pub link_intervals: bool,
+    pub returns: Vec<String>,
+    pub linked_draft: Vec<String>,
+    pub manual_refresh: bool,
+    pub markets_view: bool,
     pub sidebar: bool,
     pub overlay: String,
     pub study: String,
@@ -57,6 +62,11 @@ impl Default for Workspace {
             pane_symbols: Default::default(),
             pane_venue: Venue::Demo,
             sync_time: false,
+            link_intervals: false,
+            returns: vec![],
+            linked_draft: vec![],
+            manual_refresh: false,
+            markets_view: false,
             sidebar: true,
             overlay: "EMA".into(),
             study: "None".into(),
@@ -101,6 +111,15 @@ impl Workspace {
                 .iter()
                 .flatten()
                 .all(|s| super::feed::valid_ticker(s))
+            && self.returns.len() <= 3
+            && self.linked_draft.len() <= 3
+            && self
+                .linked_draft
+                .iter()
+                .all(|s| super::feed::valid_ticker(s))
+            && self.returns.iter().enumerate().all(|(i, s)| {
+                super::feed::valid_ticker(s) && *s != self.symbol && !self.returns[..i].contains(s)
+            })
             && self.watch.len() <= 100
             && (0.8..=2.).contains(&self.scale)
     }

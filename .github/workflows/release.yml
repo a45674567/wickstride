@@ -23,12 +23,12 @@ jobs:
       BUILD: ${{ inputs.build }}
       TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Verify artifacts and attach archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 tools/release.py "$BUILD" "$TAG"
+          cargo run --locked -p wickstride-tools -- release "$BUILD" "$TAG"
           gh release upload "$TAG" dist/releases/*.zip dist/releases/SHA256SUMS.txt

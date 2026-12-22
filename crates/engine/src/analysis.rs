@@ -137,6 +137,8 @@ pub fn series(b: &[Bar], key: &str) -> Vec<Vec<f64>> {
     match key {
         "EMA" => vec![ema(&xs, 12), ema(&xs, 26)],
         "MA" => vec![sma(&xs, 20)],
+        "EMA 20" => vec![ema(&xs, 20)],
+        "SMA 50" => vec![sma(&xs, 50)],
         "RSI" => vec![rsi(&xs, 14)],
         "BOLL" => {
             let m = sma(&xs, 20);

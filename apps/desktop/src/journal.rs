@@ -129,6 +129,7 @@ impl App {
                 }
                 CentralPanel::default().show(child, |ui| {
                     chart::Chart {
+                        returns: None,
                         data: &c.data,
                         label: format!("{}   ·   {}", c.symbol, interval(c.minute)),
                         id: &c.key,

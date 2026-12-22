@@ -446,6 +446,20 @@ pub fn client() -> reqwest::Client {
         .build()
         .unwrap()
 }
+pub fn once(venue: Venue, s: String) -> Feed {
+    let (tx, rx) = sync_channel(2);
+    let job = tokio::spawn(async move {
+        let status = match history(&client(), venue, &s).await {
+            Ok(bars) => {
+                let _ = tx.try_send(Event::History(bars));
+                "Snapshot · Manual refresh".to_owned()
+            }
+            Err(e) => format!("Snapshot failed · {e}"),
+        };
+        let _ = tx.try_send(Event::Status(status));
+    });
+    Feed { rx, job }
+}
 pub fn start(venue: Venue, s: String, watch: Option<Vec<String>>) -> Feed {
     let (tx, rx) = sync_channel(4096);
     let job = tokio::spawn(async move {

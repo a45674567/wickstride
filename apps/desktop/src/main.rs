@@ -6,6 +6,8 @@ mod compare;
 mod feed;
 mod journal;
 mod lab;
+mod legacy;
+mod linked;
 mod orders;
 mod panels;
 mod panes;
@@ -79,6 +81,7 @@ enum Panel {
 type DownloadJob = Receiver<Result<(String, Vec<Bar>), String>>;
 type ScriptJob = Receiver<Result<pine::Output, String>>;
 struct App {
+    linked: Option<linked::Draft>,
     pine_path: String,
     watch_script: bool,
     checked: Instant,
@@ -140,8 +143,11 @@ impl App {
         for family in fonts.families.values_mut() {
             family.push("studies".into());
         }
-        #[cfg(target_os = "linux")]
         for path in [
+            #[cfg(target_os = "windows")]
+            "C:/Windows/Fonts/segoeui.ttf",
+            #[cfg(target_os = "macos")]
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
             "/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf",
             "/usr/share/fonts/truetype/cantarell/Cantarell-Regular.ttf",
             "/usr/share/fonts/opentype/cantarell/Cantarell-Regular.otf",
@@ -171,9 +177,10 @@ impl App {
             .as_ref()
             .and_then(|d| d.get::<Workspace>("workspace"))
             .filter(Workspace::validate)
-            .unwrap_or_default();
+            .unwrap_or_else(legacy::fresh);
         ctx.set_zoom_factor(w.scale);
         let mut app = Self {
+            linked: None,
             pine_path: String::new(),
             watch_script: false,
             checked: Instant::now(),
@@ -233,8 +240,10 @@ impl App {
         self.driver = 0;
         if self.w.pane_venue != self.w.venue {
             self.w.pane_symbols = Default::default();
+            self.w.returns.clear();
             self.w.pane_venue = self.w.venue;
         }
+        self.w.returns.retain(|s| *s != self.w.symbol);
         self.comparison = Default::default();
         self.order = Default::default();
         self.scanner = Default::default();
@@ -298,11 +307,11 @@ impl App {
                     "Cached • Connecting…"
                 }
                 .into();
-                self.feed = Some(feed::start(
-                    self.venue,
-                    self.symbol.clone(),
-                    Some(self.w.watch.clone()),
-                ));
+                self.feed = Some(if self.w.manual_refresh {
+                    feed::once(self.venue, self.symbol.clone())
+                } else {
+                    feed::start(self.venue, self.symbol.clone(), Some(self.w.watch.clone()))
+                });
             }
         }
         for m in &mut self.w.intervals {
@@ -321,6 +330,7 @@ impl App {
     fn events(&mut self, ctx: &Context) {
         let Some(feed) = &self.feed else { return };
         let mut changed = false;
+        let mut finished = false;
         for event in feed.rx.try_iter().take(2048) {
             match event {
                 Tick::History(mut b) => {
@@ -340,7 +350,10 @@ impl App {
                         self.notice = e
                     }
                 }
-                Tick::Status(s) => self.status = s,
+                Tick::Status(s) => {
+                    finished = self.w.manual_refresh;
+                    self.status = s;
+                }
                 Tick::Quote(s, p, o) => {
                     let v = self.quotes.entry(s).or_default();
                     v.0 = p;
@@ -352,7 +365,7 @@ impl App {
                 }
                 Tick::Candle(b) => {
                     let old = self.bars.last().copied().unwrap_or(b);
-                    if b.t < old.t {
+                    if b.t < old.t || (b.t == old.t && b.v < old.v) {
                         continue;
                     }
                     if b.t == old.t {
@@ -373,6 +386,9 @@ impl App {
                 Tick::Trade(p) => self.flow.trade(p),
                 Tick::Book(d) => self.flow.snapshot(d),
             }
+        }
+        if finished {
+            self.feed = None;
         }
         if changed && self.w.pane(self.active) == self.w.symbol {
             self.script_dirty = true;
@@ -480,6 +496,17 @@ impl App {
     }
     fn switch(&mut self, s: String) {
         self.active = 0;
+        for name in self
+            .w
+            .returns
+            .iter_mut()
+            .chain(self.w.linked_draft.iter_mut())
+            .chain(self.w.pane_symbols.iter_mut().flatten())
+        {
+            if *name == s {
+                *name = self.w.symbol.clone();
+            }
+        }
         self.w.symbol = s;
         self.connect();
         self.panel = Panel::Chart
@@ -495,6 +522,19 @@ impl App {
         }
     }
     fn keyboard(&mut self, ctx: &Context) {
+        if self.linked.is_some() {
+            return;
+        }
+        if ctx.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::E)) {
+            self.panel = Panel::Pine;
+            self.playing = false;
+        }
+        if self.panel == Panel::Pine
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter))
+        {
+            self.run();
+            return;
+        }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.search = false;
             self.tool = 0;
@@ -524,6 +564,16 @@ impl App {
             } else {
                 Panel::Paper
             };
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::R)) {
+            self.connect();
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::PageUp)) {
+            self.page(true);
+        }
+        if ctx.input(|i| i.key_pressed(Key::PageDown)) {
+            self.page(false);
         }
         if ctx.input(|i| i.key_pressed(Key::R)) {
             self.replay_toggle()
@@ -575,8 +625,10 @@ impl App {
                 b.clear();
                 label.push_str("   ·   Outside history");
             }
+            let mut view = std::mem::take(&mut self.view[i]);
             let chart = chart::Chart {
                 data: &b,
+                returns: if i == 0 { self.chart_returns() } else { None },
                 label,
                 id: &key,
                 style: self.w.style,
@@ -619,7 +671,8 @@ impl App {
                     .find(|a| primary && a.symbol == key && !a.triggered)
                     .map(|a| a.price),
             };
-            let reply = chart.show(ui, r, i, &mut self.view[i], t);
+            let reply = chart.show(ui, r, i, &mut view, t);
+            self.view[i] = view;
             if reply.navigated && self.w.sync_time {
                 self.driver = i;
                 ui.ctx().request_repaint();
@@ -765,7 +818,7 @@ impl eframe::App for App {
             if self.panel != Panel::Chart {
                 self.bottom(ctx, t)
             }
-            if ctx.screen_rect().width() > 610. {
+            if !self.w.markets_view && ctx.screen_rect().width() > 610. {
                 self.rail(ctx, t)
             }
             CentralPanel::default()
@@ -773,6 +826,7 @@ impl eframe::App for App {
                 .show(ctx, |ui| self.charts(ui, t));
         }
         self.palette(ctx);
+        self.linked_dialog(ctx, t);
         self.review_window(ctx, t);
         if self.last_save.elapsed().as_secs() >= 5 {
             self.save_workspace()

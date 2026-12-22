@@ -97,6 +97,9 @@ impl App {
                         },
                     );
                     if self.minutes() != interval0 {
+                        if self.w.link_intervals {
+                            self.w.intervals = [self.minutes(); 8];
+                        }
                         self.view[self.active].offset = 0.;
                         if self.w.sync_time && self.driver == self.active {
                             self.driver = if self.active == 0 && self.w.layout != 0 {
@@ -117,7 +120,7 @@ impl App {
                         });
                         group(ui, "Indicators", |ui| {
                             ui.label(RichText::new("Price overlay").color(t.muted));
-                            for name in ["None", "EMA", "MA", "BOLL"] {
+                            for name in ["None", "EMA", "MA", "EMA 20", "SMA 50", "BOLL"] {
                                 ui.selectable_value(&mut self.w.overlay, name.into(), name);
                             }
                             ui.separator();
@@ -134,6 +137,10 @@ impl App {
                             }
                         });
                         group(ui, "Layout", |ui| {
+                            if ui.button("Linked charts and returns…").clicked() {
+                                self.open_linked();
+                                ui.close_menu();
+                            }
                             ui.label("Choose a layout");
                             ScrollArea::vertical().max_height(410.).show(ui, |ui| {
                                 for n in 1..=8 {
@@ -197,6 +204,14 @@ impl App {
                         self.w.sidebar = !self.w.sidebar;
                     }
                     group(ui, if compact { "Menu" } else { "Workspace" }, |ui| {
+                        if ui
+                            .checkbox(&mut self.w.markets_view, "Markets view")
+                            .changed()
+                        {
+                            self.panel = Panel::Chart;
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         for (p, s) in PANELS {
                             if choice(ui, s, self.panel == p) {
                                 self.panel = p
@@ -211,7 +226,14 @@ impl App {
                 ui.add_space(2.);
                 ui.horizontal_wrapped(|ui| {
                     let quick = [PANELS[0], PANELS[1], PANELS[5], PANELS[6]];
-                    let views = if compact { &quick[..] } else { &PANELS[..10] };
+                    let markets = [PANELS[0], PANELS[3], PANELS[10]];
+                    let views = if self.w.markets_view {
+                        &markets[..]
+                    } else if compact {
+                        &quick[..]
+                    } else {
+                        &PANELS[..10]
+                    };
                     for (i, (p, s)) in views.iter().enumerate() {
                         if i == 5 || i == 8 {
                             ui.separator();
@@ -224,6 +246,14 @@ impl App {
                         };
                         if ui.selectable_label(selected, label).clicked() {
                             self.panel = if selected { Panel::Chart } else { *p }
+                        }
+                    }
+                    if self.w.markets_view {
+                        if ui.button("Linked charts…").clicked() {
+                            self.open_linked();
+                        }
+                        if ui.button("Full workspace").clicked() {
+                            self.w.markets_view = false;
                         }
                     }
                     let status = if self.w.layout != 0 && self.panel != Panel::Compare {
@@ -254,6 +284,51 @@ impl App {
                         },
                     );
                 });
+                if self.w.markets_view {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Refresh").clicked() {
+                            self.connect();
+                        }
+                        for count in [50, 100, 200] {
+                            if ui
+                                .selectable_label(
+                                    self.view[self.active].count == count as f32,
+                                    format!("{count} bars"),
+                                )
+                                .clicked()
+                            {
+                                self.view[self.active].count = count as f32;
+                                self.driver = self.active;
+                            }
+                        }
+                        if ui.button("Earlier").clicked() {
+                            self.page(true);
+                        }
+                        if ui.button("Later").clicked() {
+                            self.page(false);
+                        }
+                        if ui.button("Latest").clicked() {
+                            self.reset_view();
+                        }
+                    });
+                }
+                if !self.w.returns.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(t.muted, "Compare returns");
+                        for peer in self.w.returns.clone() {
+                            if ui
+                                .button(format!("{peer}  ×"))
+                                .on_hover_text("Remove this comparison")
+                                .clicked()
+                            {
+                                self.w.returns.retain(|s| *s != peer);
+                            }
+                        }
+                        if matches!(self.w.style, Style::Renko | Style::Heikin) {
+                            ui.label("Use untransformed prices to see comparisons.");
+                        }
+                    });
+                }
                 self.pane_controls(ui, t);
                 if let Some(mut n) = self.replay {
                     ui.horizontal_wrapped(|ui| {
@@ -853,7 +928,11 @@ impl App {
                 self.active = 0;
                 self.w.symbol = self.symbol.trim().to_uppercase();
                 self.w.venue = self.venue;
-                self.w.intervals = Workspace::default().intervals;
+                self.w.intervals = if self.w.link_intervals {
+                    [5; 8]
+                } else {
+                    Workspace::default().intervals
+                };
                 self.w.style = if self.venue == Venue::Frankfurter {
                     Style::Line
                 } else {
@@ -863,6 +942,15 @@ impl App {
                 self.panel = Panel::Chart;
             }
         });
+        if ui
+            .checkbox(
+                &mut self.w.manual_refresh,
+                "Manual snapshots only · stops streaming, order flow and live alerts",
+            )
+            .changed()
+        {
+            self.connect();
+        }
         ui.colored_label(t.muted,match self.venue{
  Venue::Demo=>"Offline simulation. All symbols use generated prices.",
  Venue::Binance=>"Binance spot. Public one-minute bars, trades and top 20 depth levels. No key required.",
@@ -936,6 +1024,7 @@ impl App {
         });
     }
     fn settings(&mut self, ui: &mut Ui) {
+        self.legacy_settings(ui);
         ui.horizontal_wrapped(|ui| {
             ui.label("Appearance");
             for (i, s) in ["System", "Light", "Dark"].iter().enumerate() {
@@ -954,6 +1043,8 @@ impl App {
         ui.label(
             "Drag to pan. Scroll to zoom. Double-click to reset. Right-click to create an alert.",
         );
+        ui.checkbox(&mut self.w.markets_view, "Markets view · compact controls");
+        ui.label("Ctrl / Cmd Shift E   Pine editor      Ctrl / Cmd Enter   Run      Ctrl / Cmd R   Refresh");
         ui.label("Ctrl / Cmd ,   Settings      Ctrl / Cmd P   Paper trading");
         ui.label("Ctrl / Cmd K   Search      Ctrl / Cmd Z   Undo");
         ui.label("R   Replay      Space   Play or pause      Left / Right   Step");

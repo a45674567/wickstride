@@ -34,6 +34,7 @@ pub struct View {
 }
 pub struct Chart<'a> {
     pub data: &'a [Bar],
+    pub returns: Option<crate::linked::Returns<'a>>,
     pub label: String,
     pub id: &'a str,
     pub style: Style,
@@ -116,7 +117,8 @@ impl Chart<'_> {
         } else {
             0.
         };
-        let height = if self.single { 55. } else { 32. };
+        let height =
+            if self.single { 55. } else { 32. } + if self.returns.is_some() { 23. } else { 0. };
         let plot = Rect::from_min_max(
             rect.min + vec2(9., height),
             rect.max - vec2(axis, vol + sub + 28.),
@@ -159,6 +161,40 @@ impl Chart<'_> {
         let at = |pos: Pos2| start + (((pos.x - plot.left()) / dx).floor() as usize).min(count - 1);
         let mut lo = win.iter().map(|b| b.l).fold(f64::INFINITY, f64::min);
         let mut hi = win.iter().map(|b| b.h).fold(f64::NEG_INFINITY, f64::max);
+        let mut curves = vec![];
+        let palette = [t.violet, t.accent, t.up];
+        if let Some(peers) = &self.returns {
+            let mut anchor = rect.min + vec2(14., height - 20.);
+            match peers.project(win) {
+                Ok(result) => {
+                    curves = result;
+                    for (i, c) in curves.iter().enumerate() {
+                        for &value in &c.values {
+                            if value.is_finite() {
+                                lo = lo.min(value);
+                                hi = hi.max(value);
+                            }
+                        }
+                        let tag = format!("{}  {:+.2}%", c.name, c.change);
+                        let r = p.text(
+                            anchor,
+                            Align2::LEFT_TOP,
+                            tag,
+                            FontId::monospace(12.),
+                            palette[i],
+                        );
+                        anchor.x = r.right() + 14.;
+                    }
+                }
+                Err(_) => text(
+                    p,
+                    anchor,
+                    Align2::LEFT_TOP,
+                    "Comparison needs two shared bars",
+                    t.muted,
+                ),
+            }
+        }
         let pad = (hi - lo).max(hi.abs() * 0.0001).max(1e-10) * 0.09;
         lo -= pad;
         hi += pad;
@@ -374,6 +410,26 @@ impl Chart<'_> {
                     (start..end).map(|j| pos2(x(j as i32), y(v[j - base]))),
                     colors[n % 3],
                 )
+            }
+        }
+        for (i, curve) in curves.iter().enumerate() {
+            let points = curve
+                .values
+                .iter()
+                .enumerate()
+                .map(|(j, &v)| pos2(x((start + j) as i32), y(v)))
+                .collect::<Vec<_>>();
+            for path in points.split(|point| !point.is_finite()) {
+                if let [point] = path {
+                    q.circle_filled(*point, 2., palette[i]);
+                } else if path.len() > 1 {
+                    q.extend(Shape::dashed_line(
+                        path,
+                        Stroke::new(1.75_f32, palette[i]),
+                        6. + 2. * i as f32,
+                        3.,
+                    ));
+                }
             }
         }
         let lower = Rect::from_min_max(

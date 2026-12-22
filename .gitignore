@@ -3,6 +3,3 @@
 .env
 .DS_Store
 /dist
-
-/apps/windows/bin/
-/apps/windows/obj/
