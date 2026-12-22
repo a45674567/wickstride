@@ -8,7 +8,16 @@ Native Rust desktop charts, order flow and local strategy research. Runs offline
 
 ## Start
 
-Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 9 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
+Download the archive for your platform from [Releases](https://github.com/a45674567/wickstride/releases). Extract the entire archive before launching. The desktop executable includes the native Rust script engine. Extract Alpha 10 into a fresh folder when upgrading. Windows binaries are unsigned. The macOS app has an ad hoc signature and is not notarized. Windows SmartScreen or macOS Gatekeeper may require review.
+
+### New in Alpha 10
+
+- **Named workspaces** — Choose **Workspace → Manage workspaces**. Your previous session opens as **Main**. Enter a name to create a fresh Demo workspace, copy the current one, or rename it. Switch with **Open**. Only inactive workspaces can be deleted, including their paper history and fill snapshots.
+- **Draggable charts** — Pick a multi-chart preset. Drag a divider to resize adjacent panes or double-click it to reset the split. Drag a six-dot handle onto another pane to swap places. Chart 1 keeps control of orders, alerts and replay wherever it moves. **Reset layout** restores the original splits and pane order.
+- **Pine highlighting** — The editor colors keywords, functions, price series, numbers, strings, directives and comments as you type. Highlighting works on unfinished drafts. Use **Run on chart** to check a trusted script.
+- **Drawing tools** — In the full workspace, select a tool on the left and drag on a chart. Enable **Snap to OHLC** to use the nearest candle price. Select an annotation in **Drawings** or click an anchor to change color, line width, label text or reward/risk where applicable. Drag an unlocked anchor to move it. Use **Lock**, **Delete**, **Hide drawings**, undo and redo to manage your work.
+
+Wickstride autosaves every five seconds, when switching and on normal exit. Each workspace retains chart positions, symbols, intervals, zoom and bar offsets, drawings, notes, alerts, watchlist, paper accounts and the Pine draft. Copies start with empty accounts. Market caches and saved comparison sets are shared. Only the open workspace monitors alerts. Opening a workspace stops replay and file watching, and leaves scripts idle until you run them.
 
 ### One Rust desktop
 

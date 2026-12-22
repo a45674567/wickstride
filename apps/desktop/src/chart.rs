@@ -31,6 +31,7 @@ pub struct View {
     pub offset: f32,
     pub count: f32,
     pub draft: Option<Drawing>,
+    pub edit: Option<(usize, usize)>,
 }
 pub struct Chart<'a> {
     pub data: &'a [Bar],
@@ -44,6 +45,9 @@ pub struct Chart<'a> {
     pub volume: bool,
     pub script: Option<&'a Output>,
     pub drawings: &'a [Drawing],
+    pub selected: Option<usize>,
+    pub ink: crate::drawing::Ink,
+    pub snap: bool,
     pub tool: usize,
     pub text: &'a str,
     pub active: bool,
@@ -56,6 +60,8 @@ pub struct Reply {
     pub clicked: bool,
     pub navigated: bool,
     pub drawing: Option<Drawing>,
+    pub selected: Option<usize>,
+    pub replaced: Option<usize>,
     pub cross: Option<i64>,
     pub level: Option<f64>,
 }
@@ -66,11 +72,14 @@ fn text(p: &Painter, a: Pos2, align: Align2, s: impl ToString, c: C) {
     p.text(a, align, s.to_string(), FontId::monospace(12.), c);
 }
 fn series(p: &Painter, vals: impl Iterator<Item = Pos2>, c: C) {
+    stroke_series(p, vals, c, 1.45)
+}
+fn stroke_series(p: &Painter, vals: impl Iterator<Item = Pos2>, c: C, width: f32) {
     let mut prev = None;
     for pt in vals {
         if pt.is_finite() {
             if let Some(last) = prev {
-                line(p, last, pt, c, 1.45)
+                line(p, last, pt, c, width)
             }
             prev = Some(pt)
         } else {
@@ -86,6 +95,8 @@ impl Chart<'_> {
             navigated: response.double_clicked(),
             clicked: response.clicked() || response.drag_started(),
             drawing: None,
+            selected: None,
+            replaced: None,
             cross: None,
             level: None,
         };
@@ -99,7 +110,11 @@ impl Chart<'_> {
         let narrow = rect.width() < 340.;
         let axis = if narrow { 6. } else { 85. };
         let font = if self.single { 17. } else { 13. };
-        let title = p.text(
+        let mut title_clip = rect;
+        if !self.single {
+            title_clip.max.x = (rect.right() - 36.).max(rect.left());
+        }
+        let title = p.with_clip_rect(title_clip).text(
             rect.min + vec2(14., 10.),
             Align2::LEFT_TOP,
             &self.label,
@@ -146,7 +161,11 @@ impl Chart<'_> {
                 view.offset += (view.count - n) * frac + wheel.x * view.count / plot.width();
                 view.count = n;
             }
-            if self.tool == 0 && response.dragged() {
+            if self.tool == 0
+                && view.edit.is_none()
+                && response.dragged()
+                && !response.drag_started()
+            {
                 reply.navigated = true;
                 view.offset += ui.input(|x| x.pointer.delta().x) * view.count / plot.width()
             }
@@ -235,7 +254,7 @@ impl Chart<'_> {
                 price(b.c),
                 100. * (b.c - b.o) / b.o.abs().max(1e-12)
             );
-            let available = rect.right() - title.right() - 28.;
+            let available = rect.right() - title.right() - if self.single { 28. } else { 58. };
             let compact = format!(
                 "C {}   {:+.2}%",
                 price(b.c),
@@ -695,20 +714,92 @@ impl Chart<'_> {
                 }
             }
         }
-        if self.tool > 0 {
+        let point = |p: (i64, f64)| pos2(x(time_index(p.0) as i32), y(p.1));
+        let coordinate = |u: Pos2| {
+            let bar = &bars[at(u)];
+            let price = value(u);
+            (
+                bar.t,
+                if self.snap {
+                    crate::drawing::magnet(bar, price)
+                } else {
+                    price
+                },
+            )
+        };
+        let last = bars.last().unwrap().t;
+        if self.tool == 0 {
+            let origin = ui
+                .input(|input| input.pointer.press_origin())
+                .or_else(|| response.interact_pointer_pos())
+                .or(hover);
+            if let Some(pos) = origin.filter(|pt| plot.contains(*pt)) {
+                let hit = self
+                    .drawings
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, d)| d.visible(self.id, last))
+                    .find_map(|(idx, d)| {
+                        d.anchors()
+                            .iter()
+                            .position(|&a| point(a).distance(pos) < 9.)
+                            .map(|k| (idx, d.anchor_index(k)))
+                    });
+                if let Some((idx, k)) = hit {
+                    let d = &self.drawings[idx];
+                    if response.clicked() || response.drag_started() {
+                        reply.selected = Some(idx);
+                    }
+                    if !d.locked {
+                        if response.hovered() {
+                            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                        }
+                        if response.drag_started() {
+                            view.draft = Some(d.clone());
+                            view.edit = Some((idx, k));
+                        }
+                    }
+                }
+            }
+            if let Some((idx, k)) = view.edit {
+                if let Some(d) = &mut view.draft
+                    && let Some(pt) = response.interact_pointer_pos()
+                {
+                    let next = coordinate(plot.clamp(pt));
+                    if matches!(d.kind, 3..=5 | 9 | 11..=13) {
+                        d.points.fill(next);
+                    } else {
+                        d.points[k] = next;
+                    }
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                }
+                if response.drag_stopped() {
+                    reply.drawing = view.draft.take();
+                    reply.replaced = Some(idx);
+                    view.edit = None;
+                }
+            }
+        } else {
             if let Some(pt) = response.interact_pointer_pos() {
-                let point = |u: Pos2| (bars[at(u)].t, value(u));
+                let point = |u: Pos2| coordinate(plot.clamp(u));
                 if response.drag_started() || response.clicked() {
                     let origin = ui.input(|input| input.pointer.press_origin()).unwrap_or(pt);
                     view.draft = Some(Drawing {
                         kind: self.tool,
+                        ink: self.ink,
+                        locked: false,
                         symbol: self.id.into(),
                         points: vec![point(origin), point(pt)],
                         text: self.text.into(),
                     });
                 }
                 if let Some(d) = view.draft.as_mut() {
-                    if self.tool == 15 {
+                    if matches!(self.tool, 3..=5 | 9 | 12 | 13) {
+                        d.points[1] = d.points[0];
+                    } else if self.tool == 11 {
+                        d.points.fill(point(pt));
+                    } else if self.tool == 15 {
                         d.points.push(point(pt))
                     } else {
                         d.points[1] = point(pt)
@@ -719,16 +810,16 @@ impl Chart<'_> {
                 reply.drawing = view.draft.take()
             }
         }
-        for d in self
+        for (idx, d) in self
             .drawings
             .iter()
-            .chain(view.draft.iter())
-            .filter(|d| d.symbol == self.id && d.points[0].0 <= bars.last().unwrap().t)
+            .enumerate()
+            .filter(|(idx, d)| d.visible(self.id, last) && !view.edit.is_some_and(|e| e.0 == *idx))
+            .chain(view.draft.iter().map(|d| (usize::MAX, d)))
         {
-            let point = |p: (i64, f64)| pos2(x(time_index(p.0) as i32), y(p.1));
             let (a, b) = (point(d.points[0]), point(d.points[1]));
-            let c = t.accent;
-            let seg = |a, b| line(q, a, b, c, 1.5);
+            let c = d.ink.paint(t);
+            let seg = |a, b| line(q, a, b, c, d.ink.width);
             let horizontal = |a: Pos2| seg(a, pos2(plot.right(), a.y));
             match d.kind {
                 1 => seg(a, b),
@@ -744,7 +835,7 @@ impl Chart<'_> {
                     q.rect_stroke(
                         Rect::from_two_pos(a, b),
                         1,
-                        Stroke::new(1.5_f32, c),
+                        Stroke::new(d.ink.width, c),
                         StrokeKind::Inside,
                     );
                 }
@@ -759,7 +850,7 @@ impl Chart<'_> {
                     let mut v = 0.;
                     let mut amt = 0.;
                     let begin = time_index(d.points[0].0);
-                    series(
+                    stroke_series(
                         q,
                         (begin..end).map(|j| {
                             let b = bars[j];
@@ -768,6 +859,7 @@ impl Chart<'_> {
                             pos2(x(j as i32), y(amt / v))
                         }),
                         c,
+                        d.ink.width,
                     )
                 }
                 10 => {
@@ -791,13 +883,17 @@ impl Chart<'_> {
                     q.arrow(
                         a - vec2(0., 23. * v),
                         vec2(0., 23. * v),
-                        Stroke::new(2.0_f32, t.direction(v < 0.)),
+                        Stroke::new(d.ink.width, c),
                     )
                 }
-                15 => series(q, d.points.iter().copied().map(point), c),
+                15 => {
+                    for pair in d.points.windows(2) {
+                        seg(point(pair[0]), point(pair[1]));
+                    }
+                }
                 16 | 17 => {
                     let dist = (b.y - a.y).abs() * if d.kind == 16 { 1. } else { -1. };
-                    for (dy, color) in [(dist, t.down), (-dist * 2., t.up)] {
+                    for (dy, color) in [(dist, t.down), (-dist * d.ink.reward, t.up)] {
                         q.rect_filled(
                             Rect::from_two_pos(a, pos2(b.x, a.y + dy)),
                             0,
@@ -805,9 +901,26 @@ impl Chart<'_> {
                         );
                     }
                     seg(a, pos2(b.x, a.y));
-                    text(q, a, Align2::LEFT_BOTTOM, "2 : 1", t.text)
+                    text(
+                        q,
+                        a,
+                        Align2::LEFT_BOTTOM,
+                        format!("{} : 1", d.ink.reward),
+                        t.text,
+                    )
                 }
                 _ => {}
+            }
+            if self.tool == 0 && !d.locked {
+                for &anchor in d.anchors() {
+                    let pos = point(anchor);
+                    if self.selected == Some(idx) && self.active
+                        || hover.is_some_and(|p| p.distance(pos) < 10.)
+                        || idx == usize::MAX
+                    {
+                        q.circle(pos, 4., t.bg, (1.8, c));
+                    }
+                }
             }
         }
         reply

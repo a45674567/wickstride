@@ -32,8 +32,8 @@ fn choice(ui: &mut Ui, label: &str, on: bool) -> bool {
 impl App {
     pub fn toolbar(&mut self, ctx: &Context, t: Theme) {
         ctx.send_viewport_cmd(ViewportCommand::Title(format!(
-            "{} — Wickstride",
-            self.w.symbol
+            "{} — {} — Wickstride",
+            self.w.symbol, self.spaces.name
         )));
         let target = if self.panel == Panel::Compare {
             0
@@ -178,7 +178,7 @@ impl App {
                                                 );
                                             }
                                             if resp.on_hover_text(layouts::PRESETS[i].0).clicked() {
-                                                self.w.layout = i;
+                                                self.w.set_layout(i);
                                                 self.active = 0;
                                                 self.driver = 0;
                                                 self.invalidate();
@@ -216,6 +216,13 @@ impl App {
                             if choice(ui, s, self.panel == p) {
                                 self.panel = p
                             }
+                        }
+                        ui.separator();
+                        ui.label(RichText::new(&self.spaces.name).strong());
+                        if ui.button("Manage workspaces…").clicked() {
+                            self.spaces.open = true;
+                            self.playing = false;
+                            ui.close_menu();
                         }
                         if ui.button("Save workspace").clicked() {
                             self.save_workspace();
@@ -255,6 +262,9 @@ impl App {
                         if ui.button("Full workspace").clicked() {
                             self.w.markets_view = false;
                         }
+                    }
+                    if self.panel != Panel::Compare && !self.w.markets_view {
+                        self.drawing_menu(ui);
                     }
                     let status = if self.w.layout != 0 && self.panel != Panel::Compare {
                         format!(
@@ -359,17 +369,8 @@ impl App {
                         }
                     });
                 }
-                if self.tool > 0 {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(chart::TOOLS[self.tool]);
-                        ui.label("Drag on the chart to draw.");
-                        if [11, 14].contains(&self.tool) {
-                            ui.text_edit_singleline(&mut self.text);
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.tool = 0
-                        }
-                    });
+                if self.panel != Panel::Compare {
+                    self.drawing_controls(ui, t);
                 }
                 if !self.notice.is_empty() {
                     ui.horizontal_wrapped(|ui| {
@@ -788,7 +789,11 @@ impl App {
                                 match i {
                                     18 => self.undo(),
                                     19 => self.redo(),
-                                    _ => self.tool = i,
+                                    _ => {
+                                        self.cancel_drawing();
+                                        self.tool = i;
+                                        self.w.hide_drawings = false;
+                                    }
                                 }
                             }
                         }
@@ -1057,8 +1062,10 @@ impl App {
                     .desired_width(320.),
             );
             if ui.button("Export").clicked() {
+                self.capture_views();
                 let mut w = self.w.clone();
                 w.books.clear();
+                w.book_id = 0;
                 self.notice = match std::fs::File::create_new(&self.path)
                     .map_err(|e| e.to_string())
                     .and_then(|f| serde_json::to_writer_pretty(f, &w).map_err(|e| e.to_string()))
@@ -1074,13 +1081,10 @@ impl App {
                     .filter(Workspace::validate)
                 {
                     Some(mut w) => {
+                        w.book_id = self.w.book_id;
                         w.books = std::mem::take(&mut self.w.books);
                         self.w = w;
-                        self.active = 0;
-                        self.watch_script = false;
-                        self.script_on = false;
-                        self.connect();
-                        ui.ctx().set_zoom_factor(self.w.scale);
+                        self.restore_workspace(ui.ctx());
                     }
                     None => self.notice = "Cannot read this workspace".into(),
                 }
@@ -1153,6 +1157,8 @@ impl App {
             if ui
                 .add(
                     TextEdit::multiline(&mut self.w.source)
+                        .id_salt(("pine", self.w.book_id))
+                        .layouter(&mut |ui, text, width| syntax::layout(ui, text, width, t))
                         .code_editor()
                         .desired_rows(8)
                         .desired_width(f32::INFINITY),

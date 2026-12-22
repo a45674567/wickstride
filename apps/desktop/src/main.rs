@@ -1,8 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod arrange;
 mod chart;
 mod cli;
 mod cme;
 mod compare;
+mod drawing;
 mod feed;
 mod journal;
 mod lab;
@@ -11,8 +13,10 @@ mod linked;
 mod orders;
 mod panels;
 mod panes;
+mod spaces;
 mod state;
 mod study;
+mod syntax;
 mod theme;
 use eframe::egui::{self, *};
 use engine::{
@@ -81,6 +85,7 @@ enum Panel {
 type DownloadJob = Receiver<Result<(String, Vec<Bar>), String>>;
 type ScriptJob = Receiver<Result<pine::Output, String>>;
 struct App {
+    spaces: spaces::Manager,
     linked: Option<linked::Draft>,
     pine_path: String,
     watch_script: bool,
@@ -108,7 +113,7 @@ struct App {
     markets: HashMap<String, panes::Market>,
     cross: Option<i64>,
     tool: usize,
-    redo: Vec<Drawing>,
+    history: drawing::History,
     text: String,
     panel: Panel,
     replay: Option<usize>,
@@ -180,6 +185,7 @@ impl App {
             .unwrap_or_else(legacy::fresh);
         ctx.set_zoom_factor(w.scale);
         let mut app = Self {
+            spaces: spaces::Manager::load(db.as_ref()),
             linked: None,
             pine_path: String::new(),
             watch_script: false,
@@ -207,7 +213,7 @@ impl App {
             markets: HashMap::new(),
             cross: None,
             tool: 0,
-            redo: vec![],
+            history: Default::default(),
             text: "Note".into(),
             panel: Panel::Chart,
             replay: None,
@@ -232,7 +238,7 @@ impl App {
             query: String::new(),
             search: false,
         };
-        app.connect();
+        app.restore_workspace(ctx);
         app
     }
     fn connect(&mut self) {
@@ -258,7 +264,7 @@ impl App {
         self.result = None;
         self.job = None;
         self.script_dirty = true;
-        self.redo.clear();
+        self.history.selected = None;
         self.symbol = self.w.symbol.clone();
         self.venue = self.w.venue;
         self.base = self.venue.minutes();
@@ -320,6 +326,7 @@ impl App {
         self.level = self.bars.last().map_or(0., |b| b.c);
     }
     fn save_workspace(&mut self) {
+        self.capture_views();
         if let Some(db) = &self.db
             && let Err(e) = db.put("workspace", &self.w)
         {
@@ -511,18 +518,8 @@ impl App {
         self.connect();
         self.panel = Panel::Chart
     }
-    fn undo(&mut self) {
-        if let Some(d) = self.w.drawings.pop() {
-            self.redo.push(d)
-        }
-    }
-    fn redo(&mut self) {
-        if let Some(d) = self.redo.pop() {
-            self.w.drawings.push(d)
-        }
-    }
     fn keyboard(&mut self, ctx: &Context) {
-        if self.linked.is_some() {
+        if self.linked.is_some() || self.spaces.open {
             return;
         }
         if ctx.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::E)) {
@@ -537,7 +534,7 @@ impl App {
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.search = false;
-            self.tool = 0;
+            self.cancel_drawing();
             self.panel = Panel::Chart;
             self.playing = false
         }
@@ -547,6 +544,9 @@ impl App {
         }
         if ctx.wants_keyboard_input() {
             return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Delete)) && self.panel == Panel::Chart {
+            self.delete_drawing();
         }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
             if ctx.input(|i| i.modifiers.shift) {
@@ -595,16 +595,14 @@ impl App {
     }
     fn charts(&mut self, ui: &mut Ui, t: Theme) {
         let area = ui.available_rect_before_wrap();
-        let tiles = layouts::tiles(self.w.layout);
+        let geometry = layouts::arrange(self.w.layout, &self.w.cuts);
+        let tiles = &geometry.tiles;
         let mut focus = None;
         let mut hover = None;
         let linked = self.linked_window();
-        for (i, [x, y, w, h]) in tiles.iter().copied().enumerate() {
-            let r = Rect::from_min_size(
-                area.min + vec2(area.width() * x, area.height() * y),
-                vec2(area.width() * w, area.height() * h),
-            )
-            .shrink(1.);
+        for (slot, &tile) in tiles.iter().enumerate() {
+            let i = self.w.positions[slot];
+            let r = arrange::rect(area, tile).shrink(1.);
             let m = self.w.intervals[i];
             let symbol = self.w.pane(i).to_owned();
             let primary = symbol == self.w.symbol;
@@ -658,7 +656,14 @@ impl App {
                 } else {
                     None
                 },
-                drawings: &self.w.drawings,
+                drawings: if self.w.hide_drawings {
+                    &[]
+                } else {
+                    &self.w.drawings
+                },
+                selected: self.history.selected,
+                snap: self.w.snap,
+                ink: self.w.ink,
                 tool: self.tool,
                 text: &self.text,
                 active: selected,
@@ -680,10 +685,14 @@ impl App {
             if reply.clicked || reply.navigated {
                 focus = Some(i)
             }
+            if reply.clicked && self.tool == 0 {
+                self.history.selected = reply.selected;
+            }
             if let Some(d) = reply.drawing {
-                self.w.drawings.push(d);
-                self.redo.clear();
-                self.tool = 0
+                self.history
+                    .change(&mut self.w.drawings, reply.replaced, Some(d));
+                self.tool = 0;
+                ui.ctx().request_repaint();
             }
             if let Some(v) = reply.level {
                 if primary {
@@ -695,6 +704,7 @@ impl App {
             }
             hover = hover.or(reply.cross);
         }
+        self.w.handles(ui, area, &geometry, t);
         if hover != self.cross {
             self.cross = hover;
             ui.ctx().request_repaint()
@@ -827,6 +837,7 @@ impl eframe::App for App {
         }
         self.palette(ctx);
         self.linked_dialog(ctx, t);
+        self.workspace_dialog(ctx, t);
         self.review_window(ctx, t);
         if self.last_save.elapsed().as_secs() >= 5 {
             self.save_workspace()

@@ -4,8 +4,11 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
 pub struct Drawing {
+    pub ink: super::drawing::Ink,
+    pub locked: bool,
     pub kind: usize,
     pub symbol: String,
     pub points: Vec<(i64, f64)>,
@@ -20,6 +23,11 @@ pub struct Workspace {
     pub intervals: [i64; 8],
     pub style: Style,
     pub layout: usize,
+    pub cuts: [f32; 7],
+    pub positions: [usize; 8],
+    pub active: usize,
+    pub driver: usize,
+    pub windows: [[f32; 2]; 8],
     pub pane_symbols: [Option<String>; 7],
     pub pane_venue: Venue,
     pub sync_time: bool,
@@ -35,8 +43,12 @@ pub struct Workspace {
     pub profile: bool,
     pub contrast: bool,
     pub drawings: Vec<Drawing>,
+    pub ink: super::drawing::Ink,
+    pub snap: bool,
+    pub hide_drawings: bool,
     pub alerts: Vec<Alert>,
     pub notes: BTreeMap<String, String>,
+    pub book_id: u64,
     pub books: BTreeMap<String, Account>,
     pub fee: u32,
     pub slippage: u32,
@@ -59,6 +71,11 @@ impl Default for Workspace {
             intervals: [5, 15, 30, 60, 1, 3, 10, 120],
             style: Style::Candles,
             layout: 0,
+            cuts: [0.; 7],
+            positions: std::array::from_fn(|i| i),
+            active: 0,
+            driver: 0,
+            windows: [[0.; 2]; 8],
             pane_symbols: Default::default(),
             pane_venue: Venue::Demo,
             sync_time: false,
@@ -74,8 +91,12 @@ impl Default for Workspace {
             profile: false,
             contrast: false,
             drawings: vec![],
+            ink: Default::default(),
+            snap: false,
+            hide_drawings: false,
             alerts: vec![],
             notes: BTreeMap::new(),
+            book_id: 0,
             books: BTreeMap::new(),
             fee: 10,
             slippage: 2,
@@ -93,11 +114,43 @@ impl Default for Workspace {
     }
 }
 impl Workspace {
+    pub fn set_layout(&mut self, layout: usize) {
+        self.layout = layout;
+        self.cuts = [0.; 7];
+        self.positions = std::array::from_fn(|i| i);
+        self.active = 0;
+        self.driver = 0;
+    }
+    pub fn snapshot_prefix(&self) -> String {
+        // Existing paper ledgers keep Alpha 9's original keys across renames.
+        if self.book_id == 0 {
+            "snapshot/".into()
+        } else {
+            format!("snapshot-{}/", self.book_id)
+        }
+    }
+    pub fn snapshot_key(&self, key: &str, index: usize) -> String {
+        format!("{}{key}/{index}", self.snapshot_prefix())
+    }
     pub fn key(&self) -> String {
         format!("{:?} / {}", self.venue, self.symbol)
     }
     pub fn validate(&self) -> bool {
+        let n = engine::layouts::tiles(self.layout).len();
         self.layout < 42
+            && self.active < n
+            && self.driver < n
+            && self.positions.iter().enumerate().all(|(i, &p)| {
+                if i < n {
+                    p < n && !self.positions[..i].contains(&p)
+                } else {
+                    p == i
+                }
+            })
+            && self.cuts.iter().all(|v| v.abs() <= 1.)
+            && self.windows.iter().all(|[offset, count]| {
+                offset.is_finite() && *offset >= 0. && count.is_finite() && *count >= 0.
+            })
             && (1..=100).contains(&self.max_exposure)
             && self.fee <= 1000
             && self.slippage <= 1000
@@ -105,7 +158,8 @@ impl Workspace {
             && self
                 .drawings
                 .iter()
-                .all(|d| d.points.len() >= 2 && d.kind <= 17)
+                .all(|d| d.points.len() >= 2 && d.kind <= 17 && d.ink.valid())
+            && self.ink.valid()
             && self
                 .pane_symbols
                 .iter()
@@ -125,7 +179,7 @@ impl Workspace {
     }
 }
 pub struct Store {
-    db: Connection,
+    pub(super) db: Connection,
 }
 impl Store {
     pub fn new() -> Result<Self, String> {
@@ -136,7 +190,7 @@ impl Store {
         Self::open(Connection::open(base.join("workspace.db")).map_err(|e| e.to_string())?)
     }
     pub(super) fn open(db: Connection) -> Result<Self, String> {
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, data TEXT NOT NULL); PRAGMA user_version=1;").map_err(|e|e.to_string())?;
+        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS saved_workspaces (name TEXT PRIMARY KEY COLLATE NOCASE, data TEXT NOT NULL); PRAGMA user_version=2;").map_err(|e|e.to_string())?;
         Ok(Self { db })
     }
     pub fn put(&self, k: &str, val: &impl Serialize) -> Result<(), String> {

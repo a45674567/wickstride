@@ -196,7 +196,7 @@ impl App {
         let mut saved = self.snapshot();
         saved.price = f64::try_from(self.w.books[key].fills[index].price).unwrap_or(saved.price);
         if let Some(db) = &self.db
-            && let Err(e) = db.put(&format!("snapshot/{key}/{index}"), &saved)
+            && let Err(e) = db.put(&self.w.snapshot_key(key, index), &saved)
         {
             self.notice = e
         }
@@ -380,7 +380,7 @@ impl App {
             if let Some(record) = self
                 .db
                 .as_ref()
-                .and_then(|db| db.get(&format!("snapshot/{key}/{index}")))
+                .and_then(|db| db.get(&self.w.snapshot_key(&key, index)))
             {
                 self.review = Some(journal::Review {
                     record,

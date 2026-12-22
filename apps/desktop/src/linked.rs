@@ -62,7 +62,9 @@ impl Draft {
                 w.symbol
             ));
         }
-        w.layout = self.layout;
+        if w.layout != self.layout {
+            w.set_layout(self.layout);
+        }
         w.pane_venue = w.venue;
         w.pane_symbols = Default::default();
         for (slot, name) in w.pane_symbols.iter_mut().zip(names.iter().take(count)) {

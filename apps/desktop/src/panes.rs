@@ -254,6 +254,13 @@ impl App {
             if ui.button("Reset view").clicked() {
                 self.reset_view();
             }
+            if ui
+                .button("Reset layout")
+                .on_hover_text("Restore pane order and equal splits")
+                .clicked()
+            {
+                self.w.set_layout(self.w.layout);
+            }
             let primary = if ui.available_width() < 272. {
                 "Primary"
             } else {

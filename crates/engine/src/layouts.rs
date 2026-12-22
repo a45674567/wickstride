@@ -45,10 +45,31 @@ pub const PRESETS: [(&str, &str); 42] = [
 ];
 /// Unit rectangles in stable chart ID order. Rows split on y and columns on x.
 pub fn tiles(index: usize) -> Vec<[f32; 4]> {
-    fn visit(s: &str, rect: [f32; 4], out: &mut Vec<[f32; 4]>) {
+    arrange(index, &[0.; 7]).tiles
+}
+
+#[derive(Default)]
+pub struct Geometry {
+    pub tiles: Vec<[f32; 4]>,
+    pub dividers: Vec<Divider>,
+}
+
+pub struct Divider {
+    pub parent: [f32; 4],
+    pub axis: usize,
+    pub position: f32,
+    pub origin: f32,
+    pub min: f32,
+    pub max: f32,
+}
+
+/// Divider offsets are fractions of their immediate parent. Allocate sibling
+/// IDs before descending, so resizing a nested group never renumbers its cuts.
+pub fn arrange(index: usize, offsets: &[f32; 7]) -> Geometry {
+    fn visit(s: &str, rect: [f32; 4], out: &mut Geometry, offsets: &[f32; 7]) {
         if let Ok(id) = s.parse::<usize>() {
-            out.resize(out.len().max(id + 1), [0.; 4]);
-            out[id] = rect;
+            out.tiles.resize(out.tiles.len().max(id + 1), [0.; 4]);
+            out.tiles[id] = rect;
             return;
         }
         let axis = usize::from(s.starts_with('r'));
@@ -63,15 +84,45 @@ pub fn tiles(index: usize) -> Vec<[f32; 4]> {
                 c == ',' && depth == 0
             })
             .collect();
+        let base = out.dividers.len();
+        let n = parts.len();
+        let gap = 0.4 / n as f32;
+        let mut edges = [0.; 9];
+        for j in 1..n {
+            let ideal = j as f32 / n as f32;
+            let delta = offsets[base + j - 1];
+            let pos = if delta.is_finite() {
+                ideal + delta
+            } else {
+                ideal
+            };
+            edges[j] = pos.max(edges[j - 1] + gap).min(1. - (n - j) as f32 * gap);
+        }
+        edges[n] = 1.;
+        for j in 1..n {
+            out.dividers.push(Divider {
+                parent: rect,
+                axis,
+                position: edges[j],
+                origin: j as f32 / n as f32,
+                min: edges[j - 1] + gap,
+                max: (edges[j + 1] - gap).max(edges[j - 1] + gap),
+            });
+        }
         for (i, part) in parts.iter().enumerate() {
             let mut sub = rect;
-            sub[axis + 2] /= parts.len() as f32;
-            sub[axis] += sub[axis + 2] * i as f32;
-            visit(part, sub, out)
+            sub[axis] += rect[axis + 2] * edges[i];
+            sub[axis + 2] *= edges[i + 1] - edges[i];
+            visit(part, sub, out, offsets)
         }
     }
-    let mut out = vec![];
-    visit(PRESETS[index.min(41)].1, [0., 0., 1., 1.], &mut out);
+    let mut out = Geometry::default();
+    visit(
+        PRESETS[index.min(41)].1,
+        [0., 0., 1., 1.],
+        &mut out,
+        offsets,
+    );
     out
 }
 #[test]
@@ -81,5 +132,25 @@ fn presets() {
         assert!((1..=8).contains(&v.len()));
         assert!((v.iter().map(|r| r[2] * r[3]).sum::<f32>() - 1.).abs() < 0.0001);
         assert!(v.iter().all(|r| r[2] > 0. && r[3] > 0.));
+    }
+}
+
+#[test]
+fn resizing_preserves_partition() {
+    for i in 0..PRESETS.len() {
+        for shifts in [[-1.; 7], [1.; 7], [0.35, -0.2, 0.1, -0.3, 0.2, 0.5, -0.7]] {
+            let g = arrange(i, &shifts);
+            assert_eq!(g.dividers.len() + 1, g.tiles.len());
+            assert!((g.tiles.iter().map(|r| r[2] * r[3]).sum::<f32>() - 1.).abs() < 0.0001);
+            for (j, a) in g.tiles.iter().enumerate() {
+                assert!(a[2] > 0. && a[3] > 0.);
+                for b in &g.tiles[..j] {
+                    assert!(
+                        (0..2).any(|k| a[k] + a[k + 2] <= b[k] + 0.00001
+                            || b[k] + b[k + 2] <= a[k] + 0.00001)
+                    );
+                }
+            }
+        }
     }
 }

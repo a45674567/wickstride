@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "csv",
  "rust_decimal",
@@ -3853,7 +3853,7 @@ dependencies = [
 
 [[package]]
 name = "wickstride"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "chrono",
  "directories",
@@ -3872,7 +3872,7 @@ dependencies = [
 
 [[package]]
 name = "wickstride-tools"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "serde_json",
  "sha2",
